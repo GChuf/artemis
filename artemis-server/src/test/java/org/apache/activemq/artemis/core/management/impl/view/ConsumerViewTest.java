@@ -18,6 +18,8 @@ package org.apache.activemq.artemis.core.management.impl.view;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 
 import org.apache.activemq.artemis.api.core.JsonUtil;
 import org.apache.activemq.artemis.api.core.SimpleString;
@@ -304,6 +306,22 @@ public class ConsumerViewTest extends ViewTest {
       consumerView.setOptions("");
       consumerView.setCollection(consumers);
       assertEquals(2, JsonUtil.readJsonObject(consumerView.getResultsAsJson(-1, -1)).getInt("count"));
+   }
+
+   @Test
+   public void testToMap() {
+      ActiveMQServer server = Mockito.mock(ActiveMQServer.class);
+      createMockSessionInServer(server, "mySession", false);
+      ServerConsumer consumer = Mockito.mock(ServerConsumer.class);
+      Mockito.when(consumer.getSessionID()).thenReturn("mySession");
+      Mockito.when(consumer.getQueueAddress()).thenReturn(SimpleString.of("myAddress"));
+
+      ConsumerView view = new ConsumerView(server);
+      Map<String, Object> map = view.toMap(consumer);
+
+      assertEquals(view.getDataFields(), List.copyOf(map.keySet()));
+      assertEquals("myAddress", map.get(ConsumerField.ADDRESS.getName()));
+      assertEquals(MOCK_USER, map.get(ConsumerField.USER.getName()));
    }
 
    /**
