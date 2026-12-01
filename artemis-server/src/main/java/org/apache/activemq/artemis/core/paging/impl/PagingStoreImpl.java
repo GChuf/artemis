@@ -685,15 +685,10 @@ public class PagingStoreImpl implements PagingStore {
 
       final List<Runnable> pendingTasks = new ArrayList<>();
 
-      writeLock();
-      try {
-         final Page page = currentPage;
-         if (page != null) {
-            page.close(true);
-            currentPage = null;
-         }
-      } finally {
-         writeUnlock();
+      final Page page = currentPage;
+      if (page != null) {
+         page.close(true);
+         currentPage = null;
       }
    }
 
