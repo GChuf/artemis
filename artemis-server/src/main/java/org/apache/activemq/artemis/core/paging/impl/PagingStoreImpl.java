@@ -685,10 +685,15 @@ public class PagingStoreImpl implements PagingStore {
 
       final List<Runnable> pendingTasks = new ArrayList<>();
 
-      final Page page = currentPage;
-      if (page != null) {
-         page.close(true);
-         currentPage = null;
+      writeLock();
+      try {
+         final Page page = currentPage;
+         if (page != null) {
+            page.close(true);
+            currentPage = null;
+         }
+      } finally {
+         writeUnlock();
       }
    }
 
@@ -845,8 +850,8 @@ public class PagingStoreImpl implements PagingStore {
             paging = false;
             ActiveMQServerLogger.LOGGER.pageStoreStop(storeName, getPageInfo());
             pageLimitReleased();
+            this.cursorProvider.onPageModeCleared();
          }
-         this.cursorProvider.onPageModeCleared();
          if (purgePageFolder.get()) {
             execute(this::purgeFolder);
          }
