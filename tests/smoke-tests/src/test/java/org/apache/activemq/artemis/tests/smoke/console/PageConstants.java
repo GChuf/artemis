@@ -35,8 +35,6 @@ public class PageConstants {
    public static final String TR = "tr";
 
 
-   public static final String A = "a";
-
    public static final String BODY = "body";
 
    public static final String TABLE = "table";
@@ -58,8 +56,6 @@ public class PageConstants {
    public static final By TD_TAG_LOCATOR = By.tagName(TD);
 
    public static final By TR_TAG_LOCATOR = By.tagName(TR);
-
-   public static final By A_TAG_LOCATOR = By.tagName(A);
 
    public static final By BODY_TAG_LOCATOR = By.tagName(BODY);
 
@@ -123,11 +119,7 @@ public class PageConstants {
 
    public static final By SEND_MESSAGE_TITLE = By.xpath("//h1[contains(text(),'Send Message')]");
 
-   public static final By NO_NODE_TITLE = By.xpath("//h1[contains(text(),'Send Message')]");
-
    public static final By MESSAGE_VIEW_QUEUES_BUTTON = By.xpath("//button[contains(@class, 'pf-m-link')][contains(span/text(), 'Back to Queue list')]");
-
-   public static final By MESSAGE_TABLE_QUEUES_BUTTON = By.id("message-table-queues-button");
 
    public static final By MESSAGE_VIEW_BODY = By.id("code-content");
 

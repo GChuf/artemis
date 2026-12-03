@@ -22,7 +22,6 @@ import org.openqa.selenium.WebElement;
 
 public class QueuesPage extends ArtemisPage {
    private static final String MESSAGE_COUNT_COLUMN_NAME = "Message Count";
-   private static final By SEARCH_BUTTON_LOCATOR = By.xpath("//button[contains(text(),'Search')]");
    private static final By REFRESH_BUTTON_LOCATOR = By.xpath("//button[@aria-label='Refresh']");
    private static final By QUEUES_PAGE_TITLE = By.xpath("//h2[contains(text(),'Browsing')]");
 
@@ -60,7 +59,7 @@ public class QueuesPage extends ArtemisPage {
    }
 
 
-   public boolean searchQueues(String queueNameInResults) {
+   public boolean refreshAndFindQueue(String queueNameInResults) {
       WebElement element = driver.findElement(REFRESH_BUTTON_LOCATOR);
       element.click();
       return countQueue(queueNameInResults) == 1;

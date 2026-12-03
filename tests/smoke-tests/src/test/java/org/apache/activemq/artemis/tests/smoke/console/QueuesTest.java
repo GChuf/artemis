@@ -85,7 +85,7 @@ public class QueuesTest extends ArtemisTest {
       producer.setSilentInput(true);
       producer.execute(new ActionContext());
 
-      Wait.assertTrue(() -> beforeQueuesPage.searchQueues(queueName));
+      Wait.assertTrue(() -> beforeQueuesPage.refreshAndFindQueue(queueName));
       Wait.assertEquals(1, () -> beforeQueuesPage.countQueue("DLQ"));
       Wait.assertEquals(1, () -> beforeQueuesPage.countQueue(queueName));
       assertEquals(messages, beforeQueuesPage.getMessagesCount(queueName));
@@ -106,7 +106,7 @@ public class QueuesTest extends ArtemisTest {
 
       assertEquals(messages, consumed);
 
-      QueuesPage afterQueuesPage = messagePage.getQueuesPageFromMessageView(DEFAULT_TIMEOUT);
+      QueuesPage afterQueuesPage = messagePage.backToQueuesPage(DEFAULT_TIMEOUT);
       Wait.assertEquals(1, () -> afterQueuesPage.countQueue("DLQ"));
       Wait.assertEquals(0, () -> afterQueuesPage.getMessagesCount(queueName));
    }
@@ -171,7 +171,7 @@ public class QueuesTest extends ArtemisTest {
       producer.setProtocol("amqp");
       producer.execute(new ActionContext());
 
-      Wait.assertTrue(() -> beforeQueuesPage.searchQueues(queueName));
+      Wait.assertTrue(() -> beforeQueuesPage.refreshAndFindQueue(queueName));
       Wait.assertEquals(1, () -> beforeQueuesPage.countQueue(expiryQueueName));
       assertEquals(0, beforeQueuesPage.getMessagesCount(expiryQueueName));
       Wait.assertEquals(1, () -> beforeQueuesPage.countQueue(queueName));
@@ -188,7 +188,7 @@ public class QueuesTest extends ArtemisTest {
       assertTrue(queuePage.postJolokiaExecRequest(testQueueObjectName.getCanonicalName(), "expireMessage(long)",
          String.valueOf(queuePage.getMessageId(1))).toString().contains("\"status\":200"));
 
-      QueuesPage afterQueuesPage = queuePage.getQueuesPageFromMessagesView(DEFAULT_TIMEOUT);
+      QueuesPage afterQueuesPage = queuePage.backToQueuesPage(DEFAULT_TIMEOUT);
       Wait.assertEquals(1, () -> afterQueuesPage.countQueue(expiryQueueName));
       assertEquals(2, afterQueuesPage.getMessagesCount(expiryQueueName));
       Wait.assertEquals(1, () -> afterQueuesPage.countQueue(queueName));
@@ -223,7 +223,7 @@ public class QueuesTest extends ArtemisTest {
       createQueueCommand.execute(new ActionContext());
 
       final long messages = 1;
-      beforeSendingQueuesPage.searchQueues("foo");
+      beforeSendingQueuesPage.refreshAndFindQueue("foo");
       Wait.assertEquals(1, () -> beforeSendingQueuesPage.countQueue("DLQ"));
       Wait.assertEquals(1, () -> beforeSendingQueuesPage.countQueue(queueName));
       assertEquals(0, beforeSendingQueuesPage.getMessagesCount(queueName));
@@ -252,7 +252,7 @@ public class QueuesTest extends ArtemisTest {
 
       assertEquals(messages, consumed);
 
-      afterSendingQueuesPage.searchQueues("foo");
+      afterSendingQueuesPage.refreshAndFindQueue("foo");
       Wait.assertEquals(1, () -> afterSendingQueuesPage.countQueue("DLQ"));
       Wait.assertEquals(0, () -> afterSendingQueuesPage.getMessagesCount(queueName));
    }

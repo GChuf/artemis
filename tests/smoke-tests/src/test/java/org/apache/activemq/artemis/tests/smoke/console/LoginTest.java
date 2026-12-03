@@ -59,7 +59,7 @@ public class LoginTest extends ConsoleTest {
       LoginPage loginPage = new LoginPage(driver);
       assertEquals(expectedBrandImage, loginPage.getBrandImage(DEFAULT_TIMEOUT));
 
-      String cssBackground = loginPage.getBrandImageContainer(DEFAULT_TIMEOUT).getCssValue("background-image");
+      String cssBackground = loginPage.getBrandImageContainer().getCssValue("background-image");
       assertTrue(cssBackground.startsWith("url(\""));
       assertTrue(cssBackground.endsWith("\")"));
       assertEquals(expectedBrandingOverrideImage, cssBackground.substring(5, cssBackground.length() - 2));

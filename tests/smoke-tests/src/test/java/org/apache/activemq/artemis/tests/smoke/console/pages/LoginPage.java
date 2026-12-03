@@ -38,7 +38,7 @@ public class LoginPage extends ConsolePage {
       return driver.findElement(BRAND_LOCATOR).getAttribute("src");
    }
 
-   public WebElement getBrandImageContainer(int timeout) {
+   public WebElement getBrandImageContainer() {
       return driver.findElement(BRAND_LOCATOR).findElement(By.xpath("./.."));
    }
 

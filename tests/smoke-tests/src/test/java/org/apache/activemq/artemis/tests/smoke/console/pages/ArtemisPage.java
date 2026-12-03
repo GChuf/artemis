@@ -134,17 +134,7 @@ public abstract class ArtemisPage extends ConsolePage {
    }
 
 
-   public QueuesPage getQueuesPageFromMessageView(int timeout) {
-      WebElement queuesMenuItem = driver.findElement(MESSAGE_VIEW_QUEUES_BUTTON);
-
-      queuesMenuItem.click();
-
-      waitForElementToBeVisible(QUEUES_TAB_SELECTED, timeout);
-
-      return new QueuesPage(driver);
-   }
-
-   public QueuesPage getQueuesPageFromMessagesView(int timeout) {
+   public QueuesPage backToQueuesPage(int timeout) {
       WebElement queuesMenuItem = driver.findElement(MESSAGE_VIEW_QUEUES_BUTTON);
 
       queuesMenuItem.click();
