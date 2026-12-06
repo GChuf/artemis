@@ -16,10 +16,10 @@
  */
 package org.apache.activemq.artemis.core.management.impl.view;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Stream;
 
 import org.apache.activemq.artemis.core.management.impl.view.predicate.ProducerPredicateFilterPart;
 import org.apache.activemq.artemis.core.management.impl.view.predicate.ProducerFilterPredicate;
@@ -33,7 +33,7 @@ public class ProducerView extends ActiveMQAbstractView<ServerProducer, ProducerP
 
    private static final String defaultSortField = ProducerField.CREATION_TIME.getName();
 
-   private static final List<String> dataFields = Stream.of(
+   private static final List<ProducerField> dataProducerFields = List.of(
       ProducerField.ID,
       ProducerField.NAME,
       ProducerField.SESSION,
@@ -47,7 +47,9 @@ public class ProducerView extends ActiveMQAbstractView<ServerProducer, ProducerP
       ProducerField.CREATION_TIME,
       ProducerField.MESSAGE_SENT,
       ProducerField.MESSAGE_SENT_SIZE,
-      ProducerField.LAST_PRODUCED_MESSAGE_ID).map(ProducerField::getName).toList();
+      ProducerField.LAST_PRODUCED_MESSAGE_ID);
+
+   private static final List<String> dataFields = dataProducerFields.stream().map(ProducerField::getName).toList();
 
    private final ActiveMQServer server;
 
@@ -89,13 +91,24 @@ public class ProducerView extends ActiveMQAbstractView<ServerProducer, ProducerP
       return obj;
    }
 
+   /**
+    * Same as the default implementation, but finds the session once per element instead of once per field.
+    */
    @Override
    public Map<String, Object> toMap(ServerProducer producer) {
-      //if session is not available then producer is not in valid state - ignore
-      if (server.getSessionByID(producer.getSessionID()) == null) {
+      if (producer == null) {
          return null;
       }
-      return super.toMap(producer);
+      ServerSession session = server.getSessionByID(producer.getSessionID());
+      //if session is not available then producer is not in valid state - ignore
+      if (session == null) {
+         return null;
+      }
+      Map<String, Object> map = new LinkedHashMap<>();
+      for (ProducerField field : dataProducerFields) {
+         map.put(field.getName(), toDataValue(getField(producer, session, field)));
+      }
+      return map;
    }
 
    @Override
@@ -107,8 +120,10 @@ public class ProducerView extends ActiveMQAbstractView<ServerProducer, ProducerP
          return null;
       }
 
-      ProducerField field = ProducerField.valueOfName(fieldName);
+      return getField(producer, session, ProducerField.valueOfName(fieldName));
+   }
 
+   private static Object getField(ServerProducer producer, ServerSession session, ProducerField field) {
       return switch (field) {
          case ID -> producer.getID();
          case NAME -> producer.getName();
@@ -124,7 +139,7 @@ public class ProducerView extends ActiveMQAbstractView<ServerProducer, ProducerP
          case MESSAGE_SENT -> producer.getMessagesSent();
          case MESSAGE_SENT_SIZE -> producer.getMessagesSentSize();
          case LAST_PRODUCED_MESSAGE_ID -> producer.getLastProducedMessageID();
-         default -> throw new IllegalArgumentException("Unsupported field, " + fieldName);
+         default -> throw new IllegalArgumentException("Unsupported field, " + field.getName());
       };
    }
 

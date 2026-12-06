@@ -322,6 +322,8 @@ public class ConsumerViewTest extends ViewTest {
       assertEquals(view.getDataFields(), List.copyOf(map.keySet()));
       assertEquals("myAddress", map.get(ConsumerField.ADDRESS.getName()));
       assertEquals(MOCK_USER, map.get(ConsumerField.USER.getName()));
+      // the session is found once for all the fields
+      Mockito.verify(server, Mockito.times(1)).getSessionByID("mySession");
    }
 
    /**

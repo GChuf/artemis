@@ -17,9 +17,9 @@
 package org.apache.activemq.artemis.core.management.impl.view;
 
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import org.apache.activemq.artemis.core.management.impl.ActiveMQServerControlImpl;
 import org.apache.activemq.artemis.core.management.impl.view.predicate.ConsumerPredicateFilterPart;
@@ -38,7 +38,7 @@ public class ConsumerView extends ActiveMQAbstractView<ServerConsumer, ConsumerP
 
    private static final String defaultSortField = ConsumerField.ID.getName();
 
-   private static final List<String> dataFields = Stream.of(
+   private static final List<ConsumerField> dataConsumerFields = List.of(
       ConsumerField.ID,
       ConsumerField.SESSION,
       ConsumerField.CLIENT_ID,
@@ -60,7 +60,9 @@ public class ConsumerView extends ActiveMQAbstractView<ServerConsumer, ConsumerP
       ConsumerField.MESSAGES_ACKNOWLEDGED_AWAITING_COMMIT,
       ConsumerField.LAST_DELIVERED_TIME,
       ConsumerField.LAST_ACKNOWLEDGED_TIME,
-      ConsumerField.STATUS).map(ConsumerField::getName).toList();
+      ConsumerField.STATUS);
+
+   private static final List<String> dataFields = dataConsumerFields.stream().map(ConsumerField::getName).toList();
 
    private final ActiveMQServer server;
 
@@ -111,13 +113,24 @@ public class ConsumerView extends ActiveMQAbstractView<ServerConsumer, ConsumerP
       return obj;
    }
 
+   /**
+    * Same as the default implementation, but finds the session once per element instead of once per field.
+    */
    @Override
    public Map<String, Object> toMap(ServerConsumer consumer) {
-      //if session is not available then consumer is not in valid state - ignore
-      if (server.getSessionByID(consumer.getSessionID()) == null) {
+      if (consumer == null) {
          return null;
       }
-      return super.toMap(consumer);
+      ServerSession session = server.getSessionByID(consumer.getSessionID());
+      //if session is not available then consumer is not in valid state - ignore
+      if (session == null) {
+         return null;
+      }
+      Map<String, Object> map = new LinkedHashMap<>();
+      for (ConsumerField field : dataConsumerFields) {
+         map.put(field.getName(), toDataValue(getField(consumer, session, field)));
+      }
+      return map;
    }
 
    @Override
@@ -129,8 +142,10 @@ public class ConsumerView extends ActiveMQAbstractView<ServerConsumer, ConsumerP
          return null;
       }
 
-      ConsumerField field = ConsumerField.valueOfName(fieldName);
+      return getField(consumer, session, ConsumerField.valueOfName(fieldName));
+   }
 
+   private Object getField(ServerConsumer consumer, ServerSession session, ConsumerField field) {
       return switch (field) {
          case ID -> consumer.getSequentialID();
          case SESSION -> consumer.getSessionName();
@@ -154,7 +169,7 @@ public class ConsumerView extends ActiveMQAbstractView<ServerConsumer, ConsumerP
          case LAST_DELIVERED_TIME -> consumer.getLastDeliveredTime();
          case LAST_ACKNOWLEDGED_TIME -> consumer.getLastAcknowledgedTime();
          case STATUS -> checkConsumerStatus(consumer, server);
-         default -> throw new IllegalArgumentException("Unsupported field, " + fieldName);
+         default -> throw new IllegalArgumentException("Unsupported field, " + field.getName());
       };
    }
 
