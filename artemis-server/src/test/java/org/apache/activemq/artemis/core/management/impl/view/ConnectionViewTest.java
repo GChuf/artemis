@@ -16,7 +16,12 @@
  */
 package org.apache.activemq.artemis.core.management.impl.view;
 
+import java.util.List;
+import java.util.Map;
+
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
+import org.apache.activemq.artemis.core.server.ServerSession;
+import org.apache.activemq.artemis.spi.core.protocol.RemotingConnection;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -45,5 +50,33 @@ public class ConnectionViewTest extends ViewTest {
       assertNotEquals("protocol", view.getDefaultOrderColumn());
       view.setOptions(createLegacyJsonFilter("protocol", "EQUALS", "123", "protocol", "asc"));
       assertEquals("protocol", view.getSortField());
+   }
+
+   @Test
+   public void testToMapFindsSessionsOnce() {
+      ActiveMQServer server = Mockito.mock(ActiveMQServer.class);
+      RemotingConnection connection = Mockito.mock(RemotingConnection.class);
+      Mockito.when(connection.getID()).thenReturn("myConnection");
+      Mockito.when(connection.getProtocolName()).thenReturn("myProtocol");
+      ServerSession session1 = Mockito.mock(ServerSession.class);
+      Mockito.when(session1.getUsername()).thenReturn("userB");
+      ServerSession session2 = Mockito.mock(ServerSession.class);
+      Mockito.when(session2.getUsername()).thenReturn("userA");
+      Mockito.when(server.getSessions("myConnection")).thenReturn(List.of(session1, session2));
+
+      ConnectionView view = new ConnectionView(server);
+      Map<String, Object> map = view.toMap(connection);
+
+      assertEquals(view.getDataFields(), List.copyOf(map.keySet()));
+      assertEquals("userA,userB", map.get(ConnectionField.USERS.getName()));
+      assertEquals(2, map.get(ConnectionField.SESSION_COUNT.getName()));
+      // finding the sessions goes through all the sessions of the broker, so it's done once for both fields
+      Mockito.verify(server, Mockito.times(1)).getSessions("myConnection");
+
+      // getField() only finds the sessions for the fields which need them
+      assertEquals("myProtocol", view.getField(connection, ConnectionField.PROTOCOL.getName()));
+      Mockito.verify(server, Mockito.times(1)).getSessions("myConnection");
+      assertEquals(2, view.getField(connection, ConnectionField.SESSION_COUNT.getName()));
+      Mockito.verify(server, Mockito.times(2)).getSessions("myConnection");
    }
 }

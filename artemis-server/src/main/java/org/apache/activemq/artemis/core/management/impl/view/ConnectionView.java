@@ -17,11 +17,12 @@
 package org.apache.activemq.artemis.core.management.impl.view;
 
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.stream.Stream;
 
 import org.apache.activemq.artemis.core.management.impl.view.predicate.ConnectionPredicateFilterPart;
 import org.apache.activemq.artemis.core.management.impl.view.predicate.ConnectionFilterPredicate;
@@ -37,7 +38,7 @@ public class ConnectionView extends ActiveMQAbstractView<RemotingConnection, Con
 
    private static final String defaultSortField = ConnectionField.CONNECTION_ID.getName();
 
-   private static final List<String> dataFields = Stream.of(
+   private static final List<ConnectionField> dataConnectionFields = List.of(
       ConnectionField.CONNECTION_ID,
       ConnectionField.REMOTE_ADDRESS,
       ConnectionField.USERS,
@@ -48,7 +49,9 @@ public class ConnectionView extends ActiveMQAbstractView<RemotingConnection, Con
       ConnectionField.LOCAL_ADDRESS,
       ConnectionField.SESSION_COUNT,
       ConnectionField.PROXY_ADDRESS,
-      ConnectionField.PROXY_PROTOCOL_VERSION).map(ConnectionField::getName).toList();
+      ConnectionField.PROXY_PROTOCOL_VERSION);
+
+   private static final List<String> dataFields = dataConnectionFields.stream().map(ConnectionField::getName).toList();
 
    private final ActiveMQServer server;
 
@@ -86,41 +89,56 @@ public class ConnectionView extends ActiveMQAbstractView<RemotingConnection, Con
          .add(ConnectionField.PROXY_PROTOCOL_VERSION.getName(), toString(NettyServerConnection.getProxyProtocolVersion(connection.getTransportConnection())));
    }
 
+   /**
+    * Same as the default implementation, but finds the sessions of the connection once per element instead of once for
+    * each field which needs them, as finding them goes through all the sessions of the broker.
+    */
+   @Override
+   public Map<String, Object> toMap(RemotingConnection connection) {
+      if (connection == null) {
+         return null;
+      }
+      List<ServerSession> sessions = getSessions(connection);
+      Map<String, Object> map = new LinkedHashMap<>();
+      for (ConnectionField field : dataConnectionFields) {
+         map.put(field.getName(), toDataValue(getField(connection, sessions, field)));
+      }
+      return map;
+   }
+
    @Override
    public Object getField(RemotingConnection connection, String fieldName) {
       ConnectionField field = ConnectionField.valueOfName(fieldName);
+      // only find the sessions for the fields which need them
+      List<ServerSession> sessions = field == ConnectionField.USERS || field == ConnectionField.SESSION_COUNT ? getSessions(connection) : null;
+      return getField(connection, sessions, field);
+   }
 
-      switch (field) {
-         case CONNECTION_ID:
-            return connection.getID();
-         case REMOTE_ADDRESS:
-            return connection.getRemoteAddress();
-         case USERS:
+   private static Object getField(RemotingConnection connection, List<ServerSession> sessions, ConnectionField field) {
+      return switch (field) {
+         case CONNECTION_ID -> connection.getID();
+         case REMOTE_ADDRESS -> connection.getRemoteAddress();
+         case USERS -> {
             Set<String> users = new TreeSet<>();
-            List<ServerSession> sessions = server.getSessions(connection.getID().toString());
             for (ServerSession session : sessions) {
                users.add(Objects.requireNonNullElse(session.getUsername(), ""));
             }
-            return StringUtil.joinStringList(users, ",");
-         case CREATION_TIME:
-            return new Date(connection.getCreationTime());
-         case IMPLEMENTATION:
-            return connection.getClass().getSimpleName();
-         case PROTOCOL:
-            return connection.getProtocolName();
-         case CLIENT_ID:
-            return connection.getClientID();
-         case LOCAL_ADDRESS:
-            return connection.getTransportLocalAddress();
-         case SESSION_COUNT:
-            return server.getSessions(connection.getID().toString()).size();
-         case PROXY_ADDRESS:
-            return NettyServerConnection.getProxyAddress(connection.getTransportConnection());
-         case PROXY_PROTOCOL_VERSION:
-            return NettyServerConnection.getProxyProtocolVersion(connection.getTransportConnection());
-         default:
-            throw new IllegalArgumentException("Unsupported field, " + fieldName);
-      }
+            yield StringUtil.joinStringList(users, ",");
+         }
+         case CREATION_TIME -> new Date(connection.getCreationTime());
+         case IMPLEMENTATION -> connection.getClass().getSimpleName();
+         case PROTOCOL -> connection.getProtocolName();
+         case CLIENT_ID -> connection.getClientID();
+         case LOCAL_ADDRESS -> connection.getTransportLocalAddress();
+         case SESSION_COUNT -> sessions.size();
+         case PROXY_ADDRESS -> NettyServerConnection.getProxyAddress(connection.getTransportConnection());
+         case PROXY_PROTOCOL_VERSION -> NettyServerConnection.getProxyProtocolVersion(connection.getTransportConnection());
+         default -> throw new IllegalArgumentException("Unsupported field, " + field.getName());
+      };
+   }
+
+   private List<ServerSession> getSessions(RemotingConnection connection) {
+      return server.getSessions(connection.getID().toString());
    }
 
    @Override
