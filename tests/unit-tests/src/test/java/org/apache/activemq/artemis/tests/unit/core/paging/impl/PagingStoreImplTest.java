@@ -21,6 +21,7 @@ import java.lang.invoke.MethodHandles;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -1334,6 +1335,65 @@ public class PagingStoreImplTest extends ActiveMQTestBase {
       } finally {
          store.stop();
       }
+   }
+
+   /**
+    * A cleanup holds the write lock for its whole pass and can open a new page, for example when it leaves page mode.
+    * stop must wait for it and close that page, or its file handle leaks.
+    */
+   @Test
+   @Timeout(30)
+   public void testStopClosesPageOpenedByRunningCleanup() throws Exception {
+      SequentialFileFactory factory = new NIOSequentialFileFactory(getTestDirfile(), 1);
+
+      PagingStoreImpl store = new PagingStoreImpl(PagingStoreImplTest.destinationTestName, scheduledExecutorService, 100,
+                                                  createMockManager(), nullStorageManager, factory, new FakeStoreFactory(factory),
+                                                  PagingStoreImplTest.destinationTestName,
+                                                  new AddressSettings().setAddressFullMessagePolicy(AddressFullMessagePolicy.PAGE),
+                                                  orderedExecutorFactory.getExecutor(), true);
+      store.start();
+      store.startPaging();
+
+      CountDownLatch stopped = new CountDownLatch(1);
+      Thread stopThread = new Thread(() -> {
+         try {
+            store.stop();
+         } catch (Exception e) {
+            logger.warn(e.getMessage(), e);
+         } finally {
+            stopped.countDown();
+         }
+      }, "stop " + getName());
+
+      final boolean stopReturnedEarly;
+      final Page newPage;
+
+      // act as a cleanup that is running when stop is called
+      store.writeLock();
+      try {
+         stopThread.start();
+         Wait.assertFalse(store::isStarted, 5000, 10);
+         stopReturnedEarly = stopped.await(500, TimeUnit.MILLISECONDS);
+
+         // the cleanup leaves page mode and opens a new page
+         store.forceAnotherPage();
+         newPage = store.getCurrentPage();
+      } finally {
+         store.writeUnlock();
+      }
+      runAfter(() -> {
+         if (newPage != null && newPage.isOpen()) {
+            newPage.close(false);
+         }
+      });
+
+      assertTrue(stopped.await(10, TimeUnit.SECONDS));
+      stopThread.join(TimeUnit.SECONDS.toMillis(10));
+
+      assertNotNull(newPage);
+      assertFalse(newPage.isOpen(), "the page opened by the running cleanup must be closed by stop");
+      assertNull(store.getCurrentPage());
+      assertFalse(stopReturnedEarly, "stop must wait for the running cleanup");
    }
 
    /**
