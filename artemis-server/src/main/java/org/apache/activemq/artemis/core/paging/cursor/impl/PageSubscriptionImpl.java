@@ -1098,6 +1098,11 @@ public final class PageSubscriptionImpl implements PageSubscription {
       }
 
       protected void checkDone() {
+         // This is called for every ack, but only the last one can complete the page.
+         // Don't use the executor when there are known to be more acks to come, as those will check again.
+         if (confirmed.get() < numberOfMessages && completePage == null && pageStore.isStorePaging()) {
+            return;
+         }
          pageStore.execute(() -> {
             if (isDone()) {
                onPageDone(this);
