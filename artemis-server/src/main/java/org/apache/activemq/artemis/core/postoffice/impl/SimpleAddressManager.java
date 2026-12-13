@@ -157,6 +157,12 @@ public class SimpleAddressManager implements AddressManager {
    @Override
    public Collection<Binding> getMatchingBindings(final SimpleString address) throws Exception {
       SimpleString realAddress = CompositeAddress.extractAddressName(address);
+
+      if (!wildcardConfiguration.isWild(realAddress)) {
+         // without a wildcard only the bindings of the address itself can match, no need to look at all the others
+         return copyDirectBindings(realAddress);
+      }
+
       Address add = new AddressImpl(realAddress, wildcardConfiguration);
 
       Collection<Binding> bindings = new ArrayList<>();
@@ -171,8 +177,10 @@ public class SimpleAddressManager implements AddressManager {
 
    @Override
    public Collection<Binding> getDirectBindings(final SimpleString address) throws Exception {
-      SimpleString realAddress = CompositeAddress.extractAddressName(address);
+      return Collections.unmodifiableCollection(copyDirectBindings(CompositeAddress.extractAddressName(address)));
+   }
 
+   private Collection<Binding> copyDirectBindings(final SimpleString realAddress) {
       List<Binding> outputList = new ArrayList<>();
 
       directBindingMap.compute(realAddress, (key, bindings) -> {
@@ -182,7 +190,7 @@ public class SimpleAddressManager implements AddressManager {
          return bindings;
       });
 
-      return Collections.unmodifiableCollection(outputList);
+      return outputList;
    }
 
    /**
@@ -233,6 +241,7 @@ public class SimpleAddressManager implements AddressManager {
    @Override
    public void clear() {
       nameMap.clear();
+      directBindingMap.clear();
       mappings.clear();
    }
 

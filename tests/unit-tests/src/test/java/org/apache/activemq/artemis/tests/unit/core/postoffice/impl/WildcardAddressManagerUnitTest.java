@@ -43,6 +43,7 @@ import org.apache.activemq.artemis.core.postoffice.BindingType;
 import org.apache.activemq.artemis.core.postoffice.Bindings;
 import org.apache.activemq.artemis.core.postoffice.BindingsFactory;
 import org.apache.activemq.artemis.core.postoffice.QueueBinding;
+import org.apache.activemq.artemis.core.postoffice.impl.AddressImpl;
 import org.apache.activemq.artemis.core.postoffice.impl.WildcardAddressManager;
 import org.apache.activemq.artemis.core.server.Bindable;
 import org.apache.activemq.artemis.core.server.Queue;
@@ -310,6 +311,48 @@ public class WildcardAddressManagerUnitTest extends ActiveMQTestBase {
 
    private static WildcardAddressManager getTestWildcardAddressManager() {
       return new WildcardAddressManager(new BindingFactoryFake(), new WildcardConfiguration(), null, null);
+   }
+
+   @Test
+   public void testGetMatchingBindings() throws Exception {
+      WildcardAddressManager ad = getTestWildcardAddressManager();
+      String[] addresses = {"news", "news.", ".news", "news.europe", "news.europe.sport", "news.usa", "news.*", "news.#", "#", "*", "news\\.*", "ne*ws"};
+      for (String address : addresses) {
+         ad.addBinding(new BindingFake(address, address + "-1"));
+         ad.addBinding(new BindingFake(address, address + "-2"));
+      }
+
+      for (String address : addresses) {
+         AddressImpl pattern = new AddressImpl(SimpleString.of(address), new WildcardConfiguration());
+         Set<String> expected = new HashSet<>();
+         for (String candidate : addresses) {
+            if (new AddressImpl(SimpleString.of(candidate), new WildcardConfiguration()).matches(pattern)) {
+               expected.add(candidate + "-1");
+               expected.add(candidate + "-2");
+            }
+         }
+         assertTrue(expected.contains(address + "-1"));
+         assertEquals(expected, matchingNames(ad, address));
+         assertEquals(expected, matchingNames(ad, address + "::queue"));
+      }
+
+      assertEquals(Set.of(), matchingNames(ad, "unknown"));
+
+      ad.removeBinding(SimpleString.of("news.europe-1"), null);
+      assertEquals(Set.of("news.europe-2"), matchingNames(ad, "news.europe"));
+
+      ad.clear();
+      for (String address : addresses) {
+         assertEquals(Set.of(), matchingNames(ad, address));
+      }
+   }
+
+   private static Set<String> matchingNames(WildcardAddressManager ad, String address) throws Exception {
+      Set<String> names = new HashSet<>();
+      for (Binding binding : ad.getMatchingBindings(SimpleString.of(address))) {
+         assertTrue(names.add(binding.getUniqueName().toString()));
+      }
+      return names;
    }
 
    @Test
