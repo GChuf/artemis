@@ -18,7 +18,9 @@ package org.apache.activemq.artemis.message;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -86,6 +88,52 @@ public class CoreMessageTest {
       CoreMessage decodedMessage = decodeMessage();
 
       assertEquals(TEXT, TextMessageUtil.readBodyText(decodedMessage.getReadOnlyBodyBuffer()).toString());
+   }
+
+   @Test
+   public void testOptionalPropertiesDontDecodeAll() {
+      LazyMessage message = new LazyMessage(decodeMessage());
+      assertNull(message.getGroupID());
+      assertEquals(0L, message.getScheduledDeliveryTime());
+      assertFalse(message.isDecoded());
+      assertEquals(PROP1_VALUE, message.getSimpleStringProperty(PROP1_NAME));
+      assertTrue(message.isDecoded());
+      assertNull(message.getGroupID());
+      assertEquals(0L, message.getScheduledDeliveryTime());
+
+      CoreMessage original = decodeMessage();
+      original.setGroupID(SimpleString.of("group"));
+      original.setScheduledDeliveryTime(123L);
+      message = new LazyMessage(original);
+      assertFalse(message.isDecoded());
+      assertEquals(SimpleString.of("group"), message.getGroupID());
+      assertEquals(123L, message.getScheduledDeliveryTime());
+
+      // these were never encoded, so there's nothing to search in
+      message = new LazyMessage();
+      assertNull(message.getGroupID());
+      assertEquals(0L, message.getScheduledDeliveryTime());
+      message.setGroupID(SimpleString.of("group"));
+      message.setScheduledDeliveryTime(123L);
+      assertEquals(SimpleString.of("group"), message.getGroupID());
+      assertEquals(123L, message.getScheduledDeliveryTime());
+   }
+
+   private static class LazyMessage extends CoreMessage {
+
+      LazyMessage() {
+         super(1, 100);
+      }
+
+      LazyMessage(CoreMessage original) {
+         ActiveMQBuffer buffer = ActiveMQBuffers.dynamicBuffer(original.getPersistSize());
+         original.persist(buffer);
+         reloadPersistence(buffer, null);
+      }
+
+      boolean isDecoded() {
+         return properties != null;
+      }
    }
 
    @Test

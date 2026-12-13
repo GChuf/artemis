@@ -330,6 +330,9 @@ public class CoreMessage extends RefCountMessage implements ICoreMessage {
 
    @Override
    public SimpleString getGroupID() {
+      if (isMissingWithoutDecoding(Message.HDR_GROUP_ID)) {
+         return null;
+      }
       return this.getSimpleStringProperty(Message.HDR_GROUP_ID);
    }
 
@@ -397,6 +400,9 @@ public class CoreMessage extends RefCountMessage implements ICoreMessage {
 
    @Override
    public Long getScheduledDeliveryTime() {
+      if (isMissingWithoutDecoding(Message.HDR_SCHEDULED_DELIVERY_TIME)) {
+         return 0L;
+      }
       Object property = getProperties().getProperty(Message.HDR_SCHEDULED_DELIVERY_TIME);
 
       if (property != null && property instanceof Number number) {
@@ -1217,6 +1223,14 @@ public class CoreMessage extends RefCountMessage implements ICoreMessage {
          }
          return TypedProperties.searchProperty(key, buffer, propertiesLocation);
       }
+   }
+
+   /**
+    * Most messages don't have the optional properties which the broker looks for on delivery. This makes it possible to
+    * find that out without decoding all the properties of messages which were just read from the journal or from a page.
+    */
+   private boolean isMissingWithoutDecoding(SimpleString key) {
+      return properties == null && buffer != null && propertiesLocation >= 0 && !searchProperty(key);
    }
 
    @Override
