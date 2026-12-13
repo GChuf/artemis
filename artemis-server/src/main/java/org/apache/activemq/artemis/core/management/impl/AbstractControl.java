@@ -24,6 +24,8 @@ import javax.management.StandardMBean;
 import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 import org.apache.activemq.artemis.api.core.Message;
 import org.apache.activemq.artemis.api.core.SimpleString;
@@ -41,6 +43,8 @@ import org.apache.activemq.artemis.utils.UUIDGenerator;
 
 public abstract class AbstractControl extends StandardMBean {
 
+   // The info is immutable and it only depends on the class, so it's shared by all of its instances.
+   private static final ConcurrentMap<Class<?>, MBeanInfo> mBeanInfoCache = new ConcurrentHashMap<>();
 
    protected final StorageManager storageManager;
 
@@ -107,6 +111,15 @@ public abstract class AbstractControl extends StandardMBean {
       if (AuditLogger.isBaseLoggingEnabled()) {
          AuditLogger.getMBeanInfo(this);
       }
+      MBeanInfo cachedInfo = mBeanInfoCache.get(getClass());
+      if (cachedInfo == null) {
+         cachedInfo = createMBeanInfo();
+         mBeanInfoCache.put(getClass(), cachedInfo);
+      }
+      return cachedInfo;
+   }
+
+   private MBeanInfo createMBeanInfo() {
       MBeanInfo info = super.getMBeanInfo();
       return new MBeanInfo(info.getClassName(), info.getDescription(), fillMBeanAttributeInfo(), info.getConstructors(), fillMBeanOperationInfo(), info.getNotifications());
    }
