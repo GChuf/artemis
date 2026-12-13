@@ -30,6 +30,7 @@ import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.core.message.impl.CoreMessage;
 import org.apache.activemq.artemis.core.persistence.StorageManager;
 import org.apache.activemq.artemis.core.persistence.impl.journal.DummyOperationContext;
+import org.apache.activemq.artemis.core.persistence.impl.journal.OperationContextImpl;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.core.server.ServerSession;
 import org.apache.activemq.artemis.logs.AuditLogger;
@@ -62,6 +63,11 @@ public abstract class AbstractControl extends StandardMBean {
    protected void blockOnIO() {
       // the storage manager could be null on the backup on certain components
       if (storageManager != null && storageManager.isStarted()) {
+         if (OperationContextImpl.getContext() == null) {
+            // Nothing was stored by this thread, which is what happens on most of the getters.
+            // Waiting would create a context (and its executor) just to find out there's nothing to wait for.
+            return;
+         }
          try {
             storageManager.waitOnOperations();
             storageManager.clearContext();
