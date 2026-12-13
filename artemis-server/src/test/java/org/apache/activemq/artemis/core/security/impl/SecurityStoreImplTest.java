@@ -22,6 +22,9 @@ import java.util.ArrayDeque;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.activemq.artemis.api.config.ActiveMQDefaultConfiguration;
 import org.apache.activemq.artemis.api.core.ActiveMQException;
@@ -58,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -462,6 +466,57 @@ public class SecurityStoreImplTest {
       // Second call - should use cache
       assertTrue(securityStore.hasPermission(address, null, CheckType.SEND, session));
       assertEquals(1, securityStore.getAuthorizationCacheSize());
+   }
+
+   @Test
+   public void testAuthenticationCacheKeyIsKeptBySession() throws Exception {
+      final AtomicInteger keysCreated = new AtomicInteger();
+      final AtomicInteger authentications = new AtomicInteger();
+      final AtomicBoolean revoked = new AtomicBoolean();
+      ActiveMQSecurityManager5 securityManager = Mockito.mock(ActiveMQSecurityManager5.class);
+      Mockito.when(securityManager.authenticate(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
+         authentications.incrementAndGet();
+         return revoked.get() ? null : getSubject(invocation.getArgument(0));
+      });
+      Mockito.when(securityManager.authorize(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any())).thenReturn(true);
+      SecurityStoreImpl securityStore = new SecurityStoreImpl(new HierarchicalObjectRepository<>(), securityManager, 60_000, true, "", null, null, 10, 10, null) {
+         @Override
+         protected String createAuthenticationCacheKey(String username, String password, RemotingConnection connection) {
+            keysCreated.incrementAndGet();
+            return super.createAuthenticationCacheKey(username, password, connection);
+         }
+      };
+
+      final AtomicReference<String> key = new AtomicReference<>();
+      SecurityAuth session = getSecurityAuth("user", "password");
+      Mockito.when(session.getAuthenticationCacheKey()).thenAnswer(invocation -> key.get());
+      Mockito.doAnswer(invocation -> {
+         key.set(invocation.getArgument(0));
+         return null;
+      }).when(session).setAuthenticationCacheKey(Mockito.any());
+
+      SimpleString address = SimpleString.of("test.address");
+      for (int i = 0; i < 5; i++) {
+         assertTrue(securityStore.hasPermission(address, null, CheckType.SEND, session));
+      }
+      assertEquals(1, keysCreated.get());
+      assertEquals(1, authentications.get());
+
+      // a session which doesn't keep the key still ends up with the same cache entry
+      assertTrue(securityStore.hasPermission(address, null, CheckType.SEND, getSecurityAuth("user", "password")));
+      assertEquals(2, keysCreated.get());
+      assertEquals(1, authentications.get());
+
+      // keeping the key must not keep the result, so the credentials are validated again once the entry is gone
+      securityStore.invalidateAuthenticationCache();
+      assertTrue(securityStore.hasPermission(address, null, CheckType.SEND, session));
+      assertEquals(2, authentications.get());
+
+      revoked.set(true);
+      securityStore.invalidateAuthenticationCache();
+      assertThrows(ActiveMQSecurityException.class, () -> securityStore.hasPermission(address, null, CheckType.SEND, session));
+      assertEquals(3, authentications.get());
+      assertEquals(2, keysCreated.get());
    }
 
    @Test

@@ -128,6 +128,9 @@ public class ServerSessionImpl extends CriticalComponentImpl implements ServerSe
 
    private final String securityDomain;
 
+   // the username, password and connection used to create this never change
+   private volatile String authenticationCacheKey;
+
    protected final String username;
 
    protected final String password;
@@ -1161,6 +1164,16 @@ public class ServerSessionImpl extends CriticalComponentImpl implements ServerSe
    @Override
    public String getSecurityDomain() {
       return securityDomain;
+   }
+
+   @Override
+   public String getAuthenticationCacheKey() {
+      return authenticationCacheKey;
+   }
+
+   @Override
+   public void setAuthenticationCacheKey(String authenticationCacheKey) {
+      this.authenticationCacheKey = authenticationCacheKey;
    }
 
    public static class TempResourceCleanerUpper implements CloseListener, FailureListener {

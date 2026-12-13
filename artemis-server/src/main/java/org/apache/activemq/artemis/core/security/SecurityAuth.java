@@ -27,4 +27,18 @@ public interface SecurityAuth {
    RemotingConnection getRemotingConnection();
 
    String getSecurityDomain();
+
+   /**
+    * {@return the key previously passed to {@link #setAuthenticationCacheKey(String)}, or {@code null} if there is none}
+    */
+   default String getAuthenticationCacheKey() {
+      return null;
+   }
+
+   /**
+    * The key of the authentication cache is a digest of the credentials, and it's needed for every permission check.
+    * Implementations whose username, password and connection never change may keep it here so it's only calculated once.
+    */
+   default void setAuthenticationCacheKey(String authenticationCacheKey) {
+   }
 }

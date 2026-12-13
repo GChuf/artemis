@@ -555,7 +555,11 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
          return SecurityManagerShim.currentSubject();
       }
 
-      String authnCacheKey = createAuthenticationCacheKey(auth.getUsername(), auth.getPassword(), auth.getRemotingConnection());
+      String authnCacheKey = auth.getAuthenticationCacheKey();
+      if (authnCacheKey == null) {
+         authnCacheKey = createAuthenticationCacheKey(auth.getUsername(), auth.getPassword(), auth.getRemotingConnection());
+         auth.setAuthenticationCacheKey(authnCacheKey);
+      }
       Pair<Boolean, Subject> cached = getAuthenticationCacheEntry(authnCacheKey);
 
       /*
