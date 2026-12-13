@@ -21,6 +21,7 @@ import java.util.Map;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.PooledByteBufAllocator;
+import io.netty.buffer.Unpooled;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
 import org.apache.activemq.artemis.api.core.ActiveMQException;
 import org.apache.activemq.artemis.api.core.Message;
@@ -59,7 +60,7 @@ public class AMQPStandardMessage extends AMQPMessage {
                                                    Map<String, Object> apMap,
                                                    Map<Symbol, Object> footerMap,
                                                    Section body) {
-      ByteBuf buffer = PooledByteBufAllocator.DEFAULT.heapBuffer(1024);
+      ByteBuf buffer = Unpooled.buffer(1024);
 
       try {
          EncoderImpl encoder = TLSEncode.getEncoder();

@@ -20,7 +20,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.PooledByteBufAllocator;
+import io.netty.buffer.Unpooled;
 import org.apache.activemq.artemis.api.core.Message;
 import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.core.server.impl.AckReason;
@@ -76,7 +76,7 @@ public class AMQPMirrorMessageFactory {
 
       Section sectionBody = body != null ? new AmqpValue(body) : null;
 
-      ByteBuf buffer = PooledByteBufAllocator.DEFAULT.heapBuffer(1024);
+      ByteBuf buffer = Unpooled.buffer(1024);
 
       try {
          EncoderImpl encoder = TLSEncode.getEncoder();

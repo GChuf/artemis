@@ -94,7 +94,7 @@ import org.apache.qpid.proton.codec.EncoderImpl;
 import org.apache.qpid.proton.codec.WritableBuffer;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.PooledByteBufAllocator;
+import io.netty.buffer.Unpooled;
 
 import static org.apache.activemq.artemis.protocol.amqp.converter.AMQPMessageSupport.NON_PERSISTENT;
 import static org.apache.activemq.artemis.protocol.amqp.converter.AMQPMessageSupport.PERSISTENT;
@@ -194,7 +194,7 @@ public class AmqpCoreConverter {
             result = createMapMessage(messageId, (Map<String, Object>) value, coreMessageObjectPools);
             result.setShortProperty(JMS_AMQP_ORIGINAL_ENCODING, AMQP_VALUE_MAP);
          } else {
-            ByteBuf buf = PooledByteBufAllocator.DEFAULT.heapBuffer(1024);
+            ByteBuf buf = Unpooled.buffer(1024);
             try {
                TLSEncode.getEncoder().setByteBuffer(new NettyWritable(buf));
                TLSEncode.getEncoder().writeObject(body);
@@ -435,7 +435,7 @@ public class AmqpCoreConverter {
    }
 
    private static void encodeUnsupportedMessagePropertyType(CoreMessageWrapper jms, String key, Object value) {
-      final ByteBuf buffer = PooledByteBufAllocator.DEFAULT.heapBuffer();
+      final ByteBuf buffer = Unpooled.buffer();
       final EncoderImpl encoder = TLSEncode.getEncoder();
 
       try {

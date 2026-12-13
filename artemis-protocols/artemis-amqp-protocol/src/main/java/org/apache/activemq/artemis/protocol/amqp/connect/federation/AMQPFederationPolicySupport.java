@@ -74,7 +74,7 @@ import org.apache.qpid.proton.codec.EncoderImpl;
 import org.apache.qpid.proton.codec.WritableBuffer;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.PooledByteBufAllocator;
+import io.netty.buffer.Unpooled;
 
 /**
  * Tools used when loading AMQP Broker connections configuration that includes Federation configuration.
@@ -148,7 +148,7 @@ public final class AMQPFederationPolicySupport {
       final MessageAnnotations messageAnnotations = new MessageAnnotations(annotations);
       final Map<String, Object> policyMap = new LinkedHashMap<>();
       final Section sectionBody = new AmqpValue(policyMap);
-      final ByteBuf buffer = PooledByteBufAllocator.DEFAULT.heapBuffer(1024);
+      final ByteBuf buffer = Unpooled.buffer(1024);
 
       annotations.put(OPERATION_TYPE, ADD_QUEUE_POLICY);
 
@@ -223,7 +223,7 @@ public final class AMQPFederationPolicySupport {
       final MessageAnnotations messageAnnotations = new MessageAnnotations(annotations);
       final Map<String, Object> policyMap = new LinkedHashMap<>();
       final Section sectionBody = new AmqpValue(policyMap);
-      final ByteBuf buffer = PooledByteBufAllocator.DEFAULT.heapBuffer(1024);
+      final ByteBuf buffer = Unpooled.buffer(1024);
 
       annotations.put(OPERATION_TYPE, ADD_ADDRESS_POLICY);
 

@@ -33,7 +33,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.PooledByteBufAllocator;
+import io.netty.buffer.Unpooled;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
 import org.apache.activemq.artemis.api.core.ActiveMQException;
 import org.apache.activemq.artemis.api.core.ActiveMQPropertyConversionException;
@@ -890,7 +890,7 @@ public abstract class AMQPMessage extends RefCountMessage implements org.apache.
 
       final int amqpDeliveryCount = deliveryCount - 1;
 
-      final ByteBuf result = PooledByteBufAllocator.DEFAULT.heapBuffer(getEncodeSize());
+      final ByteBuf result = Unpooled.buffer(getEncodeSize());
 
       // If this is re-delivering the message then the header must be re-encoded
       // otherwise we want to write the original header if present.  When a

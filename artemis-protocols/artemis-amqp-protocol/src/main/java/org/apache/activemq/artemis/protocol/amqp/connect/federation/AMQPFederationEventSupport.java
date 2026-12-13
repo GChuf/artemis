@@ -38,7 +38,7 @@ import org.apache.qpid.proton.codec.EncoderImpl;
 import org.apache.qpid.proton.codec.WritableBuffer;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.PooledByteBufAllocator;
+import io.netty.buffer.Unpooled;
 
 /**
  * Tools used for sending and receiving events inside AMQP message instance.
@@ -59,7 +59,7 @@ public final class AMQPFederationEventSupport {
       final MessageAnnotations messageAnnotations = new MessageAnnotations(annotations);
       final Map<String, Object> eventMap = new LinkedHashMap<>();
       final Section sectionBody = new AmqpValue(eventMap);
-      final ByteBuf buffer = PooledByteBufAllocator.DEFAULT.heapBuffer(1024);
+      final ByteBuf buffer = Unpooled.buffer(1024);
 
       annotations.put(EVENT_TYPE, REQUESTED_QUEUE_ADDED);
 
@@ -95,7 +95,7 @@ public final class AMQPFederationEventSupport {
       final MessageAnnotations messageAnnotations = new MessageAnnotations(annotations);
       final Map<String, Object> eventMap = new LinkedHashMap<>();
       final Section sectionBody = new AmqpValue(eventMap);
-      final ByteBuf buffer = PooledByteBufAllocator.DEFAULT.heapBuffer(1024);
+      final ByteBuf buffer = Unpooled.buffer(1024);
 
       annotations.put(EVENT_TYPE, REQUESTED_ADDRESS_ADDED);
 
