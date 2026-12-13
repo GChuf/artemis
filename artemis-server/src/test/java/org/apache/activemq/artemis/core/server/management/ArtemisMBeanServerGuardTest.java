@@ -270,6 +270,7 @@ public class ArtemisMBeanServerGuardTest extends ServerTestBase {
       });
       assertInstanceOf(SecurityException.class, result, "admin only has getA, so fetching B in the same call should still fail");
       assertTrue(((Exception) result).getMessage().contains("B"));
+      Mockito.verify(mbeanServerMock).getMBeanInfo(objectName);
    }
 
    @Test

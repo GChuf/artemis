@@ -54,13 +54,18 @@ public abstract class AbstractGuardInvocationHandler implements GuardInvocationH
    }
 
    void handleGetAttributes(MBeanServer delegate, ObjectName objectName, String[] attributes) throws Exception {
+      MBeanInfo info = delegate.getMBeanInfo(objectName);
       for (String attribute : attributes) {
-         handleGetAttribute(delegate, objectName, attribute);
+         handleGetAttribute(info, objectName, attribute);
       }
    }
 
    void handleGetAttribute(MBeanServer proxy, ObjectName objectName, String attributeName) throws Exception {
-      String operationName = resolveAttributeOperationName(proxy.getMBeanInfo(objectName), attributeName, "get");
+      handleGetAttribute(proxy.getMBeanInfo(objectName), objectName, attributeName);
+   }
+
+   private void handleGetAttribute(MBeanInfo info, ObjectName objectName, String attributeName) throws Exception {
+      String operationName = resolveAttributeOperationName(info, attributeName, "get");
 
       if (operationName != null) {
          try {
