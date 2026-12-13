@@ -177,6 +177,9 @@ public class ActiveMQServerControlImpl extends AbstractControl implements Active
 
    private final NotificationBroadcasterSupport broadcaster;
 
+   // set by the first JMX client which subscribes to notifications, most brokers never have one
+   private volatile boolean notificationListenerAdded = false;
+
    private final AtomicLong notifSeq = new AtomicLong(0);
 
    private final Object userLock = new Object();
@@ -4269,6 +4272,7 @@ public class ActiveMQServerControlImpl extends AbstractControl implements Active
       }
       clearIO();
       try {
+         notificationListenerAdded = true;
          broadcaster.addNotificationListener(listener, filter, handback);
       } finally {
          blockOnIO();
@@ -4465,7 +4469,10 @@ public class ActiveMQServerControlImpl extends AbstractControl implements Active
          }
       }
 
-      this.broadcaster.sendNotification(new Notification(type.toString(), this, notifSeq.incrementAndGet(), notification.toString()));
+      final long sequence = notifSeq.incrementAndGet();
+      if (notificationListenerAdded) {
+         this.broadcaster.sendNotification(new Notification(type.toString(), this, sequence, notification.toString()));
+      }
    }
 
    @Override
