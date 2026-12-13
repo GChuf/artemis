@@ -1449,7 +1449,11 @@ public final class PageSubscriptionImpl implements PageSubscription {
             return NextResult.noElements;
          }
 
+         // only next() called by the user of the iterator changes what remove() removes. This may be another thread
+         // checking for more messages, while an operation is between its next() and remove()
+         final PagedReference delivery = currentDelivery;
          PagedReference pagedReference = next();
+         currentDelivery = delivery;
          if (pagedReference == RETRY_MARK) {
             return NextResult.retry;
          } else {
