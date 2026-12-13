@@ -1336,6 +1336,56 @@ public class PagingStoreImplTest extends ActiveMQTestBase {
       }
    }
 
+   @Test
+   public void testAddSizeUsesExecutorOnlyWhenBlocked() throws Exception {
+      SequentialFileFactory factory = new FakeSequentialFileFactory();
+
+      PagingStoreFactory storeFactory = new FakeStoreFactory(factory);
+
+      final AtomicInteger tasks = new AtomicInteger();
+      ArtemisExecutor countingExecutor = task -> {
+         tasks.incrementAndGet();
+         task.run();
+      };
+      AddressSettings settings = new AddressSettings().setMaxSizeBytes(1000).setAddressFullMessagePolicy(AddressFullMessagePolicy.BLOCK);
+      PagingStoreImpl store = new PagingStoreImpl(PagingStoreImplTest.destinationTestName, scheduledExecutorService, 100,
+                                                  createMockManager(), nullStorageManager, factory, storeFactory,
+                                                  PagingStoreImplTest.destinationTestName, settings, countingExecutor, true);
+
+      store.start();
+      try {
+         tasks.set(0);
+         for (int i = 0; i < 10; i++) {
+            store.addSize(50);
+            store.addSize(-50);
+         }
+         assertEquals(0, tasks.get());
+
+         store.addSize(1500);
+         final CountingRunnable blocked = new CountingRunnable();
+         store.checkMemory(blocked, null);
+         assertEquals(0, blocked.getCount());
+
+         // still over the limit
+         store.addSize(-100);
+         assertEquals(0, blocked.getCount());
+
+         store.addSize(-1400);
+         assertEquals(1, blocked.getCount());
+
+         // a task that started waiting while the address was not full is found by the next message
+         store.block();
+         final CountingRunnable blockedByManagement = new CountingRunnable();
+         store.checkMemory(blockedByManagement, null);
+         store.addSize(50);
+         assertEquals(0, blockedByManagement.getCount());
+         store.unblock();
+         assertEquals(1, blockedByManagement.getCount());
+      } finally {
+         store.stop();
+      }
+   }
+
    /**
     * depage is done within the page's executor. This unit test needs to call the depage within that executor
     */

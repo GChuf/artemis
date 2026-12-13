@@ -1387,7 +1387,8 @@ public class PagingStoreImpl implements PagingStore {
 
       if (addressFullMessagePolicy == AddressFullMessagePolicy.BLOCK || addressFullMessagePolicy == AddressFullMessagePolicy.FAIL) {
          if (usingGlobalMaxSize && !globalFull || maxSize != -1) {
-            checkReleasedMemory();
+            // this is called for every message, so only use the executor when someone is waiting for memory
+            checkReleasedMemory(!onMemoryFreedRunnables.isEmpty());
          }
 
          return;
@@ -1404,8 +1405,14 @@ public class PagingStoreImpl implements PagingStore {
 
    @Override
    public boolean checkReleasedMemory() {
+      return checkReleasedMemory(true);
+   }
+
+   private boolean checkReleasedMemory(boolean runWaiting) {
       if (!blockedViaManagement && !pagingManager.isGlobalFull() && !full) {
-         executor.execute(this::memoryReleased);
+         if (runWaiting) {
+            executor.execute(this::memoryReleased);
+         }
          if (blocking) {
             ActiveMQServerLogger.LOGGER.unblockingMessageProduction(address, getPageInfo());
             blocking = false;
