@@ -332,20 +332,18 @@ public class SecurityStoreImpl implements SecurityStore, HierarchicalRepositoryC
 
          logger.trace("checking access permissions to {}", bareAddress);
 
-
-         Set<Role> roles = securityRepository.getMatch(bareAddress.toString());
-
-         // If a valid queue is passed in and there's an exact match for the FQQN then use the FQQN instead of the address
-         SimpleString fqqn = null;
-         if (bareQueue != null) {
-            fqqn = CompositeAddress.toFullyQualified(bareAddress, bareQueue);
-            if (securityRepository.containsExactMatch(fqqn.toString())) {
-               roles = securityRepository.getMatch(fqqn.toString());
-            }
-         }
+         SimpleString fqqn = bareQueue != null ? CompositeAddress.toFullyQualified(bareAddress, bareQueue) : null;
 
          if (checkAuthorizationCache(fqqn != null ? fqqn : bareAddress, user, checkType)) {
             return true;
+         }
+
+         // If a valid queue is passed in and there's an exact match for the FQQN then use the FQQN instead of the address
+         final Set<Role> roles;
+         if (fqqn != null && securityRepository.containsExactMatch(fqqn.toString())) {
+            roles = securityRepository.getMatch(fqqn.toString());
+         } else {
+            roles = securityRepository.getMatch(bareAddress.toString());
          }
 
          final Boolean validated;
