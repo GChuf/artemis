@@ -4953,7 +4953,7 @@
             </xsd:annotation>
          </xsd:element>
 
-         <xsd:element name="initial-queue-buffer-size" default="8192" type="xsd:int" maxOccurs="1" minOccurs="0">
+         <xsd:element name="initial-queue-buffer-size" default="1024" type="xsd:int" maxOccurs="1" minOccurs="0">
             <xsd:annotation>
                <xsd:documentation>
                   This will set the initial intermediate message reference buffer size for all queues on the matching address. Will use the

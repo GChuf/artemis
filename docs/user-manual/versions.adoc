@@ -36,6 +36,9 @@ This happens when the xref:security.adoc#caching-security-operations[cached resu
 
 * Due to https://issues.apache.org/jira/browse/ARTEMIS-5573[ARTEMIS-5573] and https://issues.apache.org/jira/browse/ARTEMIS-5975[ARTEMIS-5975], AMQP message size calculations have been corrected.
 If you previously inflated your sizing configuration to compensate for the underestimation, you may want to revisit those settings after upgrading.
+* The default `initial-queue-buffer-size` changed from `8192` to `1024` to reduce the memory used by each queue.
+The buffer still grows as needed.
+Use the xref:address-settings.adoc#address-settings[`initial-queue-buffer-size`] address setting to go back to the previous value.
 * If using journal replication, we recommend following the xref:ha.adoc#rolling-upgrade[rolling upgrade procedure] to ensure the primary and backup brokers negotiate the correct wire format automatically.
 +
 If a rolling upgrade is not possible, you can force the broker to use the previous AMQP embed wire format by setting the following to `1` (default is `2`):
