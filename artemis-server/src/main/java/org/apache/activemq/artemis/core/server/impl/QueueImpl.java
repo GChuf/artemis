@@ -2151,7 +2151,8 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                      break;
                   }
                } else {
-                  if (resetPosition == null) {
+                  // redeliveries are not read in page order, so this may be before the messages already skipped
+                  if (resetPosition == null || reference.getPagedMessage().getPageNumber() < resetPosition.getPageNr()) {
                      resetPosition = reference.getPagedMessage().newPositionObject();
                   }
                }
