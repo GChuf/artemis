@@ -51,7 +51,8 @@ public class PageReadWriter {
    //sizeOf(START_BYTE) + sizeOf(MESSAGE LENGTH) + sizeOf(END_BYTE)
    private static final int HEADER_AND_TRAILER_SIZE = DataConstants.SIZE_INT + 2;
    private static final int MINIMUM_MSG_PERSISTENT_SIZE = HEADER_AND_TRAILER_SIZE;
-   private static final int MIN_CHUNK_SIZE = Env.osPageSize();
+   // A read call for each 4 KiB costs more than decoding the messages it returns
+   private static final int MIN_CHUNK_SIZE = Math.max(64 * 1024, Env.osPageSize());
 
    public interface SuspectFileCallback {
       void onSuspect(String fileName, int position, int msgNumber);
@@ -138,7 +139,9 @@ public class PageReadWriter {
          int remainingBytes = fileSize - processedBytes;
 
          if (remainingBytes >= MINIMUM_MSG_PERSISTENT_SIZE) {
-            fileBuffer = fileFactory.newBuffer(Math.min(remainingBytes, MIN_CHUNK_SIZE));
+            // Pooled buffers are kept for each thread and address, which would add up to a lot of memory with this size.
+            // This is allocated once for the whole page, so there's no need to keep it.
+            fileBuffer = fileFactory.allocateDirectBuffer(Math.min(remainingBytes, MIN_CHUNK_SIZE));
             //the wrapper is reused to avoid unnecessary allocations
             fileBufferWrapper = wrapWhole(fileBuffer);
             //no content is being added yet
@@ -148,7 +151,7 @@ public class PageReadWriter {
 
                final ByteBuffer oldFileBuffer = fileBuffer;
 
-               fileBuffer = readIntoFileBufferIfNecessary(fileFactory, file, fileBuffer, MINIMUM_MSG_PERSISTENT_SIZE, false);
+               fileBuffer = readIntoFileBufferIfNecessary(fileFactory, file, fileBuffer, MINIMUM_MSG_PERSISTENT_SIZE, true);
 
                //change wrapper if fileBuffer has changed
                if (fileBuffer != oldFileBuffer) {
@@ -164,7 +167,7 @@ public class PageReadWriter {
                   if (nextPosition <= fileSize) {
 
                      final ByteBuffer currentFileBuffer = fileBuffer;
-                     fileBuffer = readIntoFileBufferIfNecessary(fileFactory, file, fileBuffer, encodedSize + 1, false);
+                     fileBuffer = readIntoFileBufferIfNecessary(fileFactory, file, fileBuffer, encodedSize + 1, true);
                      //change wrapper if fileBuffer has changed
                      if (fileBuffer != currentFileBuffer) {
                         fileBufferWrapper = wrapWhole(fileBuffer);
@@ -244,7 +247,7 @@ public class PageReadWriter {
          return totalMessageCount;
       } finally {
          if (fileBuffer != null) {
-            fileFactory.releaseBuffer(fileBuffer);
+            fileFactory.releaseDirectBuffer(fileBuffer);
          }
          if (readCallback != null) {
             readCallback.readComple(processedBytes);
