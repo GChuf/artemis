@@ -313,12 +313,15 @@ public class PageCursorProviderImpl implements PageCursorProvider {
 
                assert pagingStore.getNumberOfPages() >= 0;
 
-               if (!pagingStore.hasPendingIO() && (pagingStore.getNumberOfPages() == 0 || pagingStore.getNumberOfPages() == 1 && (pagingStore.getCurrentPage() == null || pagingStore.getCurrentPage().getNumberOfMessages() == 0))) {
+               // never stop paging while the current page has messages, as they would not be delivered, no matter what the number of pages is
+               final Page currentPage = pagingStore.getCurrentPage();
+               final boolean currentPageEmpty = currentPage == null || currentPage.getNumberOfMessages() == 0;
+               if (!pagingStore.hasPendingIO() && pagingStore.getNumberOfPages() <= 1 && currentPageEmpty) {
                   logger.trace("StopPaging being called on {}, pending={}", pagingStore, pagingStore.hasPendingIO());
                   pagingStore.stopPaging();
                } else {
                   if (logger.isTraceEnabled()) {
-                     logger.trace("Couldn't cleanup page on address {} as numberOfPages == {}  and currentPage.numberOfMessages = {}", pagingStore.getAddress(), pagingStore.getNumberOfPages(), pagingStore.getCurrentPage().getNumberOfMessages());
+                     logger.trace("Couldn't cleanup page on address {} as numberOfPages == {}  and currentPage.numberOfMessages = {}", pagingStore.getAddress(), pagingStore.getNumberOfPages(), currentPage == null ? 0 : currentPage.getNumberOfMessages());
                   }
                }
             }
