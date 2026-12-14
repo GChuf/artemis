@@ -333,6 +333,25 @@ public class SharedPageIteratorTest extends ActiveMQTestBase {
       }
    }
 
+   /** a transaction commits while its message is read again from the page, so the iterator gets the message twice */
+   @Test
+   public void redeliveryOfRemovedMessage() throws Exception {
+      queue.pause();
+      send(session, "m", 3, "white");
+      try (PageIterator iterator = queue.getPageSubscription().iterator()) {
+         PagedReference first = iterator.next();
+         iterator.remove();
+         PagedReference second = iterator.next();
+         iterator.redeliver(first);
+         iterator.redeliver(second);
+
+         // the first one was removed in the meantime, the second one was not
+         assertEquals(second, iterator.next());
+         iterator.remove();
+         assertEquals("m-2", iterator.next().getMessage().getStringProperty("id"));
+      }
+   }
+
    /** the expiry scan looks for the next paged message between the next and remove calls of a purge */
    @Test
    public void expiryScanDuringPurge() throws Exception {

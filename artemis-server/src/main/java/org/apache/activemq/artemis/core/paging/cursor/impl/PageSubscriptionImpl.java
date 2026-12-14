@@ -1281,7 +1281,7 @@ public final class PageSubscriptionImpl implements PageSubscription {
          synchronized (PageSubscriptionImpl.this) {
             boolean match = false;
 
-            PagedReference message;
+            PagedReference message = null;
             long timeout = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DELIVERY_TIMEOUT);
 
             do {
@@ -1293,6 +1293,12 @@ public final class PageSubscriptionImpl implements PageSubscription {
                   PagedReference redelivery = redeliveries.poll();
 
                   if (redelivery != null) {
+                     if (!browsing && isRemoved(redelivery.getPagedMessage())) {
+                        // After the iterator was moved back, the message can be read from its page and be redelivered as
+                        // well, if its transaction commits in between. The other one was already removed or delivered.
+                        logger.trace("CursorIterator::redelivery {} is already removed, moving next", redelivery);
+                        continue;
+                     }
                      return redelivery;
                   } else {
                      lastDelivery = null;
@@ -1387,6 +1393,11 @@ public final class PageSubscriptionImpl implements PageSubscription {
          }
       }
 
+
+      private boolean isRemoved(PagedMessage message) {
+         PageCursorInfo info = locatePageInfo(message.getPageNumber());
+         return info != null && info.isRemoved(message.getMessageNumber());
+      }
 
       private PagedReference internalGetNext() {
          for (;;) {
