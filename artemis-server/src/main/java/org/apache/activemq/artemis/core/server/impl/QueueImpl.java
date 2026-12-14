@@ -2345,54 +2345,35 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
    }
 
    @Override
-   public synchronized boolean expireReference(final long messageID) throws Exception {
+   public boolean expireReference(final long messageID) throws Exception {
       if (isExpiryDisabled()) {
          return false;
       }
 
-      try (LinkedListIterator<MessageReference> iter = iterator()) {
-
-         while (iter.hasNext()) {
-            MessageReference ref = iter.next();
-            if (ref.getMessage().getMessageID() == messageID) {
-               incDelivering(ref);
-               expire(ref);
-               iter.remove();
-               refRemoved(ref);
-               return true;
-            }
+      return iterQueue("expireReference", DEFAULT_FLUSH_LIMIT, null, new QueueIterateAction(messageID) {
+         @Override
+         public boolean actMessage(Transaction tx, MessageReference ref) throws Exception {
+            expire(tx, ref, null, true);
+            incDelivering(ref);
+            return true;
          }
-         return false;
-      }
+      }) == 1;
    }
 
    @Override
-   public synchronized int expireReferences(final Filter filter) throws Exception {
+   public int expireReferences(final Filter filter) throws Exception {
       if (isExpiryDisabled()) {
          return 0;
       }
 
-      Transaction tx = new TransactionImpl(storageManager);
-
-      int count = 0;
-
-      try (LinkedListIterator<MessageReference> iter = iterator()) {
-
-         while (iter.hasNext()) {
-            MessageReference ref = iter.next();
-            if (filter == null || filter.match(ref.getMessage())) {
-               incDelivering(ref);
-               expire(tx, ref, null, true);
-               iter.remove();
-               refRemoved(ref);
-               count++;
-            }
+      return iterQueue("expireReferences", DEFAULT_FLUSH_LIMIT, filter, new QueueIterateAction() {
+         @Override
+         public boolean actMessage(Transaction tx, MessageReference ref) throws Exception {
+            expire(tx, ref, null, true);
+            incDelivering(ref);
+            return true;
          }
-
-         tx.commit();
-
-         return count;
-      }
+      });
    }
 
    @Override

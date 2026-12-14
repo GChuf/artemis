@@ -31,6 +31,8 @@ import org.apache.activemq.artemis.api.core.client.ClientProducer;
 import org.apache.activemq.artemis.api.core.client.ClientSession;
 import org.apache.activemq.artemis.api.core.client.ClientSessionFactory;
 import org.apache.activemq.artemis.api.core.client.ServerLocator;
+import org.apache.activemq.artemis.core.filter.Filter;
+import org.apache.activemq.artemis.core.filter.impl.FilterImpl;
 import org.apache.activemq.artemis.core.postoffice.Binding;
 import org.apache.activemq.artemis.core.postoffice.RoutingStatus;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
@@ -44,10 +46,12 @@ import org.apache.activemq.artemis.core.settings.impl.AddressSettings;
 import org.apache.activemq.artemis.core.transaction.Transaction;
 import org.apache.activemq.artemis.tests.util.ActiveMQTestBase;
 import org.apache.activemq.artemis.tests.util.Wait;
+import org.apache.activemq.artemis.utils.collections.LinkedListIterator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -144,6 +148,77 @@ public class QueueOperationPagingTest extends ActiveMQTestBase {
       consumeAll(SOURCE, MESSAGES - expectedMoved, received);
       consumeAll(TARGET, expectedMoved, received);
       assertEquals(MESSAGES, received.size());
+   }
+
+   private void expire(boolean withExpiryAddress) throws Exception {
+      Queue source = createSource(true);
+      if (withExpiryAddress) {
+         server.getAddressSettingsRepository().addMatch(TARGET.toString(), new AddressSettings());
+         server.getAddressSettingsRepository().addMatch(SOURCE.toString(), server.getAddressSettingsRepository().getMatch(SOURCE.toString()).setExpiryAddress(TARGET));
+      }
+      send(0);
+      assertTrue(source.getPagingStore().isPaging());
+      Queue target = server.locateQueue(TARGET);
+
+      assertEquals(50, source.expireReferences(FilterImpl.createFilter("i >= 200")));
+
+      Wait.assertEquals(MESSAGES - 50L, source::getMessageCount, 5000, 10);
+      Wait.assertEquals(0, source::getDeliveringCount, 5000, 10);
+      assertEquals(50, source.getMessagesExpired());
+      Wait.assertEquals(withExpiryAddress ? 50L : 0L, target::getMessageCount, 5000, 10);
+
+      Set<Integer> received = new HashSet<>();
+      consumeAll(SOURCE, MESSAGES - 50, received);
+      assertTrue(received.stream().allMatch(i -> i < 200));
+      if (withExpiryAddress) {
+         consumeAll(TARGET, 50, received);
+         assertEquals(MESSAGES, received.size());
+      }
+   }
+
+   @Test
+   public void testExpireWithFilterFromPages() throws Exception {
+      expire(false);
+   }
+
+   @Test
+   public void testExpireWithFilterFromPagesToExpiryAddress() throws Exception {
+      expire(true);
+   }
+
+   @Test
+   public void testExpireAllFromPages() throws Exception {
+      Queue source = createSource(true);
+      send(0);
+      assertTrue(source.getPagingStore().isPaging());
+
+      assertEquals(MESSAGES, source.expireReferences((Filter) null));
+
+      Wait.assertEquals(0L, source::getMessageCount, 5000, 10);
+      Wait.assertEquals(0, source::getDeliveringCount, 5000, 10);
+      Wait.assertFalse(() -> source.getPagingStore().isPaging(), 5000, 10);
+   }
+
+   @Test
+   public void testExpireByIDFromPages() throws Exception {
+      Queue source = createSource(true);
+      send(0);
+      assertTrue(source.getPagingStore().isPaging());
+
+      long messageID = -1;
+      try (LinkedListIterator<MessageReference> iterator = source.browserIterator()) {
+         while (iterator.hasNext()) {
+            messageID = iterator.next().getMessageID();
+         }
+      }
+
+      assertTrue(source.expireReference(messageID));
+      assertFalse(source.expireReference(messageID));
+
+      Wait.assertEquals(MESSAGES - 1L, source::getMessageCount, 5000, 10);
+      Set<Integer> received = new HashSet<>();
+      consumeAll(SOURCE, MESSAGES - 1, received);
+      assertFalse(received.contains(MESSAGES - 1));
    }
 
    @Test
