@@ -609,7 +609,9 @@ public final class PagingManagerImpl implements PagingManager {
       // making a copy
       transactions.forEach((a, b) -> {
          transactionsSet.put(a, b);
-         b.setOrphaned(true);
+         // An open transaction may still have messages waiting to be written to a page, which the rebuild would not find.
+         // Removing it would lose these messages once it commits, so only finished transactions can be orphaned.
+         b.setOrphaned(b.isCommit() || b.isRollback());
       });
       AtomicLong minLargeMessageID = new AtomicLong(Long.MAX_VALUE);
 

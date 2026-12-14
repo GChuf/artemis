@@ -36,6 +36,12 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
 import org.apache.activemq.artemis.api.core.RoutingType;
+import org.apache.activemq.artemis.api.core.client.ClientConsumer;
+import org.apache.activemq.artemis.api.core.client.ClientMessage;
+import org.apache.activemq.artemis.api.core.client.ClientProducer;
+import org.apache.activemq.artemis.api.core.client.ClientSession;
+import org.apache.activemq.artemis.api.core.client.ClientSessionFactory;
+import org.apache.activemq.artemis.api.core.client.ServerLocator;
 import org.apache.activemq.artemis.core.paging.PagingManager;
 import org.apache.activemq.artemis.core.paging.cursor.impl.PageSubscriptionCounterImpl;
 import org.apache.activemq.artemis.core.paging.impl.PageTransactionInfoImpl;
@@ -327,6 +333,69 @@ public class PageCounterRebuildTest extends ActiveMQTestBase {
 
    // ARTEMIS-6398 - Netty's LongObjectHashMap exhibited O(n^2) behavior with sparse key
    // distributions during rebuildCounters, causing 20+ minute broker startups.
+   /**
+    * The rebuild reads the pages to find out which page transactions are still in use. The message of an open
+    * transaction may not be on the page yet at that point, and the transaction must still not be discarded.
+    */
+   @Test
+   public void testRebuildKeepsOpenTransaction() throws Exception {
+      // messages stay in memory for this long before being written to the page
+      final int pageSyncTimeout = (int) TimeUnit.SECONDS.toNanos(2);
+      ActiveMQServer server = createServer(true, createDefaultConfig(0, true).setPageSyncTimeout(pageSyncTimeout));
+      server.start();
+
+      String queueName = getName();
+      server.addAddressInfo(new AddressInfo(queueName).addRoutingType(RoutingType.ANYCAST));
+      Queue serverQueue = server.createQueue(QueueConfiguration.of(queueName).setRoutingType(RoutingType.ANYCAST));
+      serverQueue.getPagingStore().startPaging();
+
+      PagingManager pagingManager = server.getPagingManager();
+
+      ServerLocator locator = createInVMNonHALocator();
+      ClientSessionFactory sessionFactory = createSessionFactory(locator);
+      ClientSession session = addClientSession(sessionFactory.createSession(false, false, true));
+      ClientProducer producer = session.createProducer(queueName);
+      producer.send(session.createMessage(true));
+      Wait.assertEquals(1, () -> pagingManager.getTransactions().size(), 5000, 10);
+
+      pagingManager.rebuildCounters(null).get(30, TimeUnit.SECONDS);
+      assertEquals(1, pagingManager.getTransactions().size(), "the rebuild removed an open transaction");
+
+      session.commit();
+      session.start();
+
+      ClientConsumer consumer = session.createConsumer(queueName);
+      ClientMessage message = consumer.receive(5000);
+      assertNotNull(message, "the message was lost although its transaction was committed");
+      message.acknowledge();
+      session.commit();
+   }
+
+   @Test
+   public void testRebuildRemovesOnlyFinishedTransactions() throws Exception {
+      ActiveMQServer server = createServer(true, true);
+      server.start();
+
+      PagingManager pagingManager = server.getPagingManager();
+
+      // none of these has any message on a page
+      PageTransactionInfoImpl open = new PageTransactionInfoImpl(1_000_001);
+      PageTransactionInfoImpl committed = new PageTransactionInfoImpl(1_000_002);
+      PageTransactionInfoImpl rolledBack = new PageTransactionInfoImpl(1_000_003);
+      for (PageTransactionInfoImpl tx : new PageTransactionInfoImpl[]{open, committed, rolledBack}) {
+         tx.increment(1, 0);
+         pagingManager.addTransaction(tx);
+      }
+      committed.commit();
+      rolledBack.rollback();
+
+      pagingManager.rebuildCounters(null).get(30, TimeUnit.SECONDS);
+
+      assertNotNull(pagingManager.getTransaction(open.getTransactionID()));
+      assertNull(pagingManager.getTransaction(committed.getTransactionID()));
+      assertNull(pagingManager.getTransaction(rolledBack.getTransactionID()));
+   }
+
    // Stride 65536 (2^16) causes all keys to collide in LongObjectHashMap's
    // power-of-2 open-addressing table, reproducing the production hotspot.
    @Test
