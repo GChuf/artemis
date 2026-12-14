@@ -208,7 +208,8 @@ public class ProtocolHandler {
 
          if (HAProxyMessageEnforcer.isProxyProtocol(in)) {
             ActiveMQServerLogger.LOGGER.proxyProtocolViolation(SocketAddressUtil.toString(ctx.channel().remoteAddress()), nettyAcceptor.getName(), false, "used");
-            ctx.channel().close();
+            closeAndDiscard(ctx, in);
+            return;
          }
 
          if (http && isHttp(in)) {
@@ -247,6 +248,7 @@ public class ProtocolHandler {
          ProtocolManager protocolManagerToUse = protocolMap.get(protocolToUse);
          if (protocolManagerToUse == null) {
             ActiveMQServerLogger.LOGGER.failedToFindProtocolManager(ctx.channel() == null ? null : ProxyProtocolUtil.getRemoteAddress(ctx.channel()), ctx.channel() == null ? null : SocketAddressUtil.toString(ctx.channel().localAddress()), protocolToUse, protocolMap.keySet().toString());
+            closeAndDiscard(ctx, in);
             return;
          }
          ConnectionCreator channelHandler = nettyAcceptor.createConnectionCreator();
@@ -268,6 +270,15 @@ public class ProtocolHandler {
          } finally {
             ctx.close();
          }
+      }
+
+      /**
+       * Close a connection which can't be handled. Any buffered input is discarded so that decoding isn't attempted
+       * again (and the failure isn't reported again) when the channel becomes inactive.
+       */
+      private void closeAndDiscard(ChannelHandlerContext ctx, ByteBuf in) {
+         in.skipBytes(in.readableBytes());
+         ctx.channel().close();
       }
 
       private boolean isHttp(ByteBuf in) {
