@@ -970,8 +970,9 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
 
    @Override
    public synchronized void reload(final MessageReference ref) {
-      queueMemorySize.addSize(ref.getMessageMemoryEstimate());
       if (!scheduledDeliveryHandler.checkAndSchedule(ref, true)) {
+         // a scheduled message is only accounted for when it is added to the queue, at its delivery time
+         queueMemorySize.addSize(ref.getMessageMemoryEstimate());
          internalAddTail(ref);
       }
 

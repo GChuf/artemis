@@ -17,8 +17,10 @@
 package org.apache.activemq.artemis.tests.integration.paging;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import javax.jms.BytesMessage;
 import javax.jms.Connection;
 import javax.jms.ConnectionFactory;
 import javax.jms.DeliveryMode;
@@ -52,6 +54,68 @@ public class PagingMaxReadLimitTest extends ActiveMQTestBase {
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
    ActiveMQServer server;
+
+   /**
+    * Scheduled messages loaded on restart are not ready for delivery, so they must not use up the read limit.
+    */
+   @Test
+   public void testScheduledMessagesDoNotBlockDepageAfterRestart() throws Exception {
+      final int PAGE_SIZE = 10 * 1024;
+      final int PAGE_MAX = 100 * 1024;
+      final int MAX_READ_BYTES = 20 * 1024;
+      final int SCHEDULED = 40;
+      final int MESSAGES = 100;
+
+      server = createServer(true, createDefaultConfig(true), PAGE_SIZE, PAGE_MAX, -1, MAX_READ_BYTES, null, null, null, null);
+      server.start();
+
+      server.addAddressInfo(new AddressInfo(getName()).addRoutingType(RoutingType.ANYCAST));
+      server.createQueue(QueueConfiguration.of(getName()).setRoutingType(RoutingType.ANYCAST));
+
+      ConnectionFactory connectionFactory = CFUtil.createConnectionFactory("CORE", "tcp://localhost:61616");
+
+      try (Connection connection = connectionFactory.createConnection()) {
+         Session session = connection.createSession(true, Session.SESSION_TRANSACTED);
+         MessageProducer producer = session.createProducer(session.createQueue(getName()));
+         producer.setDeliveryDelay(TimeUnit.HOURS.toMillis(1));
+         for (int i = 0; i < SCHEDULED; i++) {
+            producer.send(createMessage(session));
+         }
+         session.commit();
+      }
+
+      server.stop();
+      server.start();
+
+      org.apache.activemq.artemis.core.server.Queue serverQueue = server.locateQueue(getName());
+      assertEquals(SCHEDULED, serverQueue.getScheduledCount());
+      serverQueue.getPagingStore().startPaging();
+
+      try (Connection connection = connectionFactory.createConnection()) {
+         Session session = connection.createSession(true, Session.SESSION_TRANSACTED);
+         Queue queue = session.createQueue(getName());
+         MessageProducer producer = session.createProducer(queue);
+         for (int i = 0; i < MESSAGES; i++) {
+            producer.send(createMessage(session));
+         }
+         session.commit();
+
+         connection.start();
+         MessageConsumer consumer = session.createConsumer(queue);
+         for (int i = 0; i < MESSAGES; i++) {
+            assertNotNull(consumer.receive(5000), "delivery stopped after " + i + " messages");
+            session.commit();
+         }
+      }
+
+      assertEquals(SCHEDULED, serverQueue.getScheduledCount());
+   }
+
+   private Message createMessage(Session session) throws Exception {
+      BytesMessage message = session.createBytesMessage();
+      message.writeBytes(new byte[1500]);
+      return message;
+   }
 
    @Test
    public void testMaxReadPageMessages() throws Exception {
