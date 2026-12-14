@@ -2031,8 +2031,8 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
       return new QueueIterateAction() {
          @Override
          public boolean actMessage(Transaction tx, MessageReference ref) throws Exception {
-            incDelivering(ref);
             acknowledge(tx, ref, ackReason, null, true);
+            incDelivering(ref);
             return true;
          }
       };
@@ -2070,9 +2070,9 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
          logger.debug("Executing iterQueue for operation {} on queue {}", operationName, getName());
       }
 
-      try {
-         Transaction tx = new TransactionImpl(storageManager);
+      Transaction tx = new TransactionImpl(storageManager);
 
+      try {
          synchronized (QueueImpl.this) {
             // ensure all messages are moved from intermediateMessageReferences so that they can be seen by the iterator
             flushIntermediateReferences();
@@ -2083,7 +2083,7 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                   MessageReference ref = iter.next();
 
                   if (messageAction.match(ref)) {
-                     if (messageAction.actMessage(tx, ref)) {
+                     if (actMessage(messageAction, tx, ref, false)) {
                         iter.remove();
                         refRemoved(ref);
                         if (logger.isTraceEnabled()) {
@@ -2119,7 +2119,7 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                      MessageReference messageReference = cancelled.next();
                      boolean acted = false;
                      try {
-                        acted = messageAction.actMessage(tx, messageReference);
+                        acted = actMessage(messageAction, tx, messageReference, false);
                      } finally {
                         if (!acted) {
                            scheduledDeliveryHandler.checkAndSchedule(messageReference, true);
@@ -2155,7 +2155,7 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                   boolean acted = false;
 
                   if (matched) {
-                     acted = messageAction.actMessage(tx, reference);
+                     acted = actMessage(messageAction, tx, reference, true);
                   }
 
                   if (logger.isTraceEnabled()) {
@@ -2207,12 +2207,62 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
          }
 
          return count;
+      } catch (Throwable e) {
+         rollbackIterQueue(operationName, tx);
+         throw e;
       } finally {
          depageLock.unlock();
          // to resume flow of depages, just in case
          // as we disabled depaging during the execution of this method
          depagePending = false;
          forceDelivery();
+      }
+   }
+
+   private boolean actMessage(QueueIterateAction messageAction, Transaction tx, MessageReference ref, boolean fromPage) throws Exception {
+      try {
+         return messageAction.actMessage(tx, ref);
+      } catch (Throwable e) {
+         RefsOperation refsOperation = (RefsOperation) tx.getProperty(TransactionPropertyIndexes.REFS_OPERATION);
+         // The action may have failed after the ack
+         if (refsOperation != null && refsOperation.getReferencesToAcknowledge().remove(ref)) {
+            if (fromPage) {
+               // the ack made the page iterators skip it, so the rollback has to put it on the queue like the others
+               incDelivering(ref);
+               refsOperation.getReferencesToAcknowledge().add(ref);
+            }
+            // otherwise it was not removed from the queue yet, and the rollback must not add it again
+         }
+         throw e;
+      }
+   }
+
+   /**
+    * Rolls back the current batch of {@link #iterQueue} and puts the messages it had removed back on the queue. No
+    * consumer was involved, so none of what applies to the rollback of a delivery is used here (redelivery delay, max
+    * delivery attempts, non-destructive and purge on no consumers).
+    */
+   private void rollbackIterQueue(String operationName, Transaction tx) {
+      if (tx.getState() != Transaction.State.ACTIVE && tx.getState() != Transaction.State.ROLLBACK_ONLY) {
+         return;
+      }
+
+      try {
+         RefsOperation refsOperation = (RefsOperation) tx.getProperty(TransactionPropertyIndexes.REFS_OPERATION);
+         if (refsOperation != null) {
+            List<MessageReference> removedRefs = List.copyOf(refsOperation.getReferencesToAcknowledge());
+            refsOperation.getReferencesToAcknowledge().clear();
+            tx.addOperation(new TransactionOperationAbstract() {
+               @Override
+               public void afterRollback(Transaction tx) {
+                  removedRefs.forEach(QueueImpl.this::decDelivering);
+                  addSorted(removedRefs, false);
+               }
+            });
+         }
+         tx.rollback();
+      } catch (Exception e) {
+         logger.warn("Failed to roll back {} on queue {}: {}", operationName, getName(), e.getMessage(), e);
       }
    }
 
@@ -2233,8 +2283,8 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
       return iterQueue("deleteReference", DEFAULT_FLUSH_LIMIT, null, new QueueIterateAction(messageID) {
          @Override
          public boolean actMessage(Transaction tx, MessageReference ref) throws Exception {
-            incDelivering(ref);
             acknowledge(tx, ref);
+            incDelivering(ref);
             return true;
          }
       }) == 1;
@@ -2491,8 +2541,8 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
 
          @Override
          public boolean actMessage(Transaction tx, MessageReference ref) throws Exception {
-            incDelivering(ref);
             sendToDeadLetterAddress(tx, ref);
+            incDelivering(ref);
             return true;
          }
 
@@ -2507,8 +2557,8 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
 
          @Override
          public boolean actMessage(Transaction tx, MessageReference ref) throws Exception {
-            incDelivering(ref);
             sendToDeadLetterAddress(tx, ref);
+            incDelivering(ref);
             return true;
          }
 
@@ -2526,8 +2576,8 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
 
          @Override
          public boolean actMessage(Transaction tx, MessageReference ref) throws Exception {
-            incDelivering(ref);
             move(tx, toAddress, binding, ref, rejectDuplicate, AckReason.NORMAL, null, null, true);
+            incDelivering(ref);
             return true;
          }
 
@@ -2564,8 +2614,6 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
          public boolean actMessage(Transaction tx, MessageReference ref) throws Exception {
             boolean ignored = false;
 
-            incDelivering(ref);
-
             if (rejectDuplicates) {
                byte[] duplicateBytes = ref.getMessage().getDuplicateIDBytes();
                if (duplicateBytes != null) {
@@ -2580,6 +2628,8 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
             if (!ignored) {
                move(tx, toAddress, binding, ref, rejectDuplicates, AckReason.NORMAL, null, null, true);
             }
+
+            incDelivering(ref);
 
             return true;
          }
@@ -2653,8 +2703,6 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
 
             if (originalMessageAddress != null && binding != null) {
 
-               incDelivering(ref);
-
                Long targetQueue = null;
                if (originalMessageQueue != null && !originalMessageQueue.equals(originalMessageAddress)) {
                   targetQueue = queues.get(originalMessageQueue);
@@ -2667,6 +2715,7 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                }
 
                move(tx, SimpleString.of(originalMessageAddress), null, ref, false, AckReason.NORMAL, null, targetQueue, true);
+               incDelivering(ref);
 
                return true;
             }
@@ -4331,7 +4380,9 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
       }
 
       /**
-       * The custom action to take on the message from the queue iterator.
+       * The custom action to take on the message from the queue iterator. An action which acknowledges the message has
+       * to call {@link #incDelivering(MessageReference)} as its last step: the message stays on the queue if the action
+       * fails, so it must not be counted as delivering then.
        *
        * @param tx  the transaction which the message action should participate in
        * @param ref the message reference which the action should act upon
