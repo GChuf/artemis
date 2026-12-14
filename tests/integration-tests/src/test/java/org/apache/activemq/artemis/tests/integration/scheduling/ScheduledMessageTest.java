@@ -20,10 +20,12 @@ import javax.transaction.xa.XAResource;
 import javax.transaction.xa.Xid;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.activemq.artemis.api.core.Message;
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
+import org.apache.activemq.artemis.api.core.RoutingType;
 import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.api.core.client.ClientConsumer;
 import org.apache.activemq.artemis.api.core.client.ClientMessage;
@@ -34,10 +36,13 @@ import org.apache.activemq.artemis.api.core.client.ServerLocator;
 import org.apache.activemq.artemis.api.core.management.QueueControl;
 import org.apache.activemq.artemis.core.config.Configuration;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
+import org.apache.activemq.artemis.core.server.MessageReference;
+import org.apache.activemq.artemis.core.server.Queue;
 import org.apache.activemq.artemis.core.settings.impl.AddressSettings;
 import org.apache.activemq.artemis.core.transaction.impl.XidImpl;
 import org.apache.activemq.artemis.jms.client.ActiveMQTextMessage;
 import org.apache.activemq.artemis.tests.util.ActiveMQTestBase;
+import org.apache.activemq.artemis.tests.util.Wait;
 import org.apache.activemq.artemis.utils.RandomUtil;
 import org.apache.activemq.artemis.utils.UUIDGenerator;
 import org.junit.jupiter.api.BeforeEach;
@@ -122,6 +127,95 @@ public class ScheduledMessageTest extends ActiveMQTestBase {
    @Test
    public void testRecoveredTxMessageDeliveredCorrectly() throws Exception {
       testTxMessageDeliveredCorrectly(true);
+   }
+
+   @Test
+   public void testMoveSomeScheduledMessagesKeepsTheRest() throws Exception {
+      Queue queue = createQueueWithScheduledMessages(10);
+      Queue target = server.createQueue(QueueConfiguration.of(atestq2).setRoutingType(RoutingType.ANYCAST));
+
+      assertEquals(2, queue.moveReferences(100, null, atestq2, false, 2, null));
+
+      assertScheduled(8, queue);
+      assertScheduled(2, target);
+   }
+
+   @Test
+   public void testChangePriorityKeepsScheduledMessages() throws Exception {
+      Queue queue = createQueueWithScheduledMessages(10);
+
+      assertEquals(10, queue.changeReferencesPriority(null, (byte) 9));
+
+      assertScheduled(10, queue);
+      for (MessageReference reference : queue.getScheduledMessages()) {
+         assertEquals(9, reference.getMessage().getPriority());
+      }
+   }
+
+   @Test
+   public void testChangePriorityByIDKeepsScheduledMessage() throws Exception {
+      Queue queue = createQueueWithScheduledMessages(2);
+      MessageReference reference = queue.getScheduledMessages().get(0);
+
+      assertTrue(queue.changeReferencePriority(reference.getMessageID(), (byte) 9));
+
+      assertScheduled(2, queue);
+      assertEquals(9, reference.getMessage().getPriority());
+   }
+
+   @Test
+   public void testRetryKeepsScheduledMessagesWithoutOriginalQueue() throws Exception {
+      Queue queue = createQueueWithScheduledMessages(10);
+
+      queue.retryMessages(null);
+
+      assertScheduled(10, queue);
+   }
+
+   /**
+    * Scheduling the messages again must not prevent their delivery.
+    */
+   @Test
+   public void testScheduledMessageDeliveredAfterPriorityChange() throws Exception {
+      server.createQueue(QueueConfiguration.of(atestq).setRoutingType(RoutingType.ANYCAST));
+      ClientSessionFactory sessionFactory = createSessionFactory(locator);
+      ClientSession session = addClientSession(sessionFactory.createSession(false, true, true));
+      long time = System.currentTimeMillis() + 2000;
+      sendScheduledMessages(session, 1, time);
+
+      assertEquals(1, server.locateQueue(atestq).changeReferencesPriority(null, (byte) 9));
+
+      session.start();
+      ClientConsumer consumer = session.createConsumer(atestq);
+      ClientMessage message = consumer.receive(10_000);
+      assertNotNull(message);
+      assertTrue(System.currentTimeMillis() >= time, "delivered too early");
+      message.acknowledge();
+      session.commit();
+   }
+
+   private Queue createQueueWithScheduledMessages(int numberOfMessages) throws Exception {
+      Queue queue = server.createQueue(QueueConfiguration.of(atestq).setRoutingType(RoutingType.ANYCAST));
+      ClientSessionFactory sessionFactory = createSessionFactory(locator);
+      ClientSession session = addClientSession(sessionFactory.createSession(false, true, true));
+      sendScheduledMessages(session, numberOfMessages, System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1));
+      assertScheduled(numberOfMessages, queue);
+      return queue;
+   }
+
+   private void sendScheduledMessages(ClientSession session, int numberOfMessages, long time) throws Exception {
+      ClientProducer producer = session.createProducer(atestq);
+      for (int i = 0; i < numberOfMessages; i++) {
+         ClientMessage message = createDurableMessage(session, "m" + i);
+         message.putLongProperty(Message.HDR_SCHEDULED_DELIVERY_TIME, time);
+         producer.send(message);
+      }
+   }
+
+   private void assertScheduled(int expected, Queue queue) throws Exception {
+      Wait.assertEquals(expected, queue::getScheduledCount, 5000, 10);
+      Wait.assertEquals((long) expected, queue::getMessageCount, 5000, 10);
+      assertEquals(expected, queue.getScheduledMessages().size());
    }
 
    @Test

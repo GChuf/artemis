@@ -2110,15 +2110,25 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                   return count;
                }
 
-               List<MessageReference> cancelled = scheduledDeliveryHandler.cancel(messageAction::match);
-               for (MessageReference messageReference : cancelled) {
-                  if (messageAction.actMessage(tx, messageReference)) {
-                     count++;
+               // cancel takes the matching messages out of the scheduled ones, so whatever is not removed by the action
+               // has to be scheduled again
+               Iterator<MessageReference> cancelled = scheduledDeliveryHandler.cancel(messageAction::match).iterator();
+               try {
+                  while (cancelled.hasNext() && !messageAction.expectedHitsReached(count)) {
+                     MessageReference messageReference = cancelled.next();
+                     boolean acted = false;
+                     try {
+                        acted = messageAction.actMessage(tx, messageReference);
+                     } finally {
+                        if (!acted) {
+                           scheduledDeliveryHandler.checkAndSchedule(messageReference, true);
+                        }
+                     }
                      txCount++;
+                     count++;
                   }
-                  if (messageAction.expectedHitsReached(count)) {
-                     break;
-                  }
+               } finally {
+                  cancelled.forEachRemaining(ref -> scheduledDeliveryHandler.checkAndSchedule(ref, true));
                }
 
                if (txCount > 0) {
