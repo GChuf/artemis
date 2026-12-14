@@ -114,6 +114,11 @@ public class AMQPSessionCallback implements SessionCallback {
 
    private final RunnableList blockedRunnables = new RunnableList();
 
+   // The last address checked for auto-creation and its configuration, only used by the connection's handler thread.
+   // The address is kept on its own because the configuration splits a fully qualified queue name.
+   private SimpleString autoCreateAddress;
+   private QueueConfiguration autoCreateConfiguration;
+
    public AMQPSessionCallback(AMQPConnectionCallback protonSPI,
                               ProtonProtocolManager manager,
                               AMQPConnectionContext connection,
@@ -410,7 +415,12 @@ public class AMQPSessionCallback implements SessionCallback {
    }
 
    public boolean checkAddressAndAutocreateIfPossible(SimpleString address, RoutingType routingType) throws Exception {
-      AutoCreateResult autoCreateResult = serverSession.checkAutoCreate(QueueConfiguration.of(address).setRoutingType(routingType));
+      // this is called for every message, and a producer normally keeps using the same address
+      if (autoCreateConfiguration == null || autoCreateConfiguration.getRoutingType() != routingType || !address.equals(autoCreateAddress)) {
+         autoCreateConfiguration = QueueConfiguration.of(address).setRoutingType(routingType);
+         autoCreateAddress = address;
+      }
+      AutoCreateResult autoCreateResult = serverSession.checkAutoCreate(autoCreateConfiguration);
       return autoCreateResult != AutoCreateResult.NOT_FOUND;
    }
 
