@@ -27,6 +27,7 @@ import javax.jms.TextMessage;
 import java.lang.invoke.MethodHandles;
 import java.lang.management.ManagementFactory;
 import java.util.HashSet;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -386,6 +387,116 @@ public class PageCounterRebuildTest extends ActiveMQTestBase {
    /**
     * The rebuild started with the server can still be running when another one is requested.
     */
+   @Test
+   public void testRebuildWithTransactionCommittedLater() throws Exception {
+      testRebuildWithOpenTransaction(true, false);
+   }
+
+   @Test
+   public void testRebuildWithTransactionRolledBackLater() throws Exception {
+      testRebuildWithOpenTransaction(false, false);
+   }
+
+   @Test
+   public void testRebuildWithTransactionCommittedMeanwhile() throws Exception {
+      testRebuildWithOpenTransaction(true, true);
+   }
+
+   @Test
+   public void testRebuildWithTransactionRolledBackMeanwhile() throws Exception {
+      testRebuildWithOpenTransaction(false, true);
+   }
+
+   /**
+    * @param commit    commits the transaction, or rolls it back
+    * @param meanwhile finishes the transaction after the rebuild reset the counters, and before it reads the pages
+    */
+   private void testRebuildWithOpenTransaction(boolean commit, boolean meanwhile) throws Exception {
+      ActiveMQServer server = createServer(true, true);
+      server.getAddressSettingsRepository().addMatch("#", new AddressSettings().setPageSizeBytes(100 * 1024));
+      server.start();
+
+      String queueName = getName();
+      server.createQueue(QueueConfiguration.of(queueName).setRoutingType(RoutingType.ANYCAST));
+      Queue serverQueue = server.locateQueue(queueName);
+      // otherwise messages would be read into memory and not be on the counter of the pages only
+      serverQueue.pause();
+      serverQueue.getPagingStore().startPaging();
+      PagingManager pagingManager = server.getPagingManager();
+
+      final int sent = 60;
+      final int sentInTX = 10;
+
+      ServerLocator locator = createInVMNonHALocator();
+      ClientSessionFactory factory = createSessionFactory(locator);
+      ClientSession session = factory.createSession(true, true);
+      ClientProducer producer = session.createProducer(queueName);
+      for (int i = 0; i < sent; i++) {
+         producer.send(session.createMessage(true));
+      }
+      // one which is already committed has to be counted
+      ClientSession txSession = factory.createSession(false, false);
+      ClientProducer txProducer = txSession.createProducer(queueName);
+      for (int i = 0; i < sentInTX; i++) {
+         txProducer.send(txSession.createMessage(true));
+      }
+      txSession.commit();
+      for (int i = 0; i < sentInTX; i++) {
+         txProducer.send(txSession.createMessage(true));
+      }
+
+      final long countBefore = sent + sentInTX;
+      final long countAfter = countBefore + (commit ? sentInTX : 0);
+      Wait.assertEquals(countBefore, serverQueue::getMessageCount, 5000, 10);
+      // the messages of the open transaction are written asynchronously
+      Wait.assertEquals(sent + sentInTX * 2, () -> serverQueue.getPagingStore().getCurrentPage().getNumberOfMessages(), 5000, 10);
+
+      CountDownLatch readPages = new CountDownLatch(1);
+      pagingManager.execute(() -> {
+         try {
+            readPages.await(30, TimeUnit.SECONDS);
+         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+         }
+      });
+      Future<Object> rebuild;
+      try {
+         rebuild = pagingManager.rebuildCounters(null);
+         if (meanwhile) {
+            finish(txSession, commit);
+         }
+      } finally {
+         readPages.countDown();
+      }
+      rebuild.get(30, TimeUnit.SECONDS);
+
+      if (!meanwhile) {
+         assertEquals(countBefore, serverQueue.getMessageCount());
+         finish(txSession, commit);
+      }
+      Wait.assertEquals(countAfter, serverQueue::getMessageCount, 5000, 10);
+
+      serverQueue.resume();
+      session.start();
+      try (ClientConsumer consumer = session.createConsumer(queueName)) {
+         for (int i = 0; i < countAfter; i++) {
+            ClientMessage message = consumer.receive(5000);
+            assertNotNull(message);
+            message.acknowledge();
+         }
+         assertNull(consumer.receiveImmediate());
+      }
+      Wait.assertEquals(0L, serverQueue::getMessageCount, 5000, 10);
+   }
+
+   private static void finish(ClientSession session, boolean commit) throws Exception {
+      if (commit) {
+         session.commit();
+      } else {
+         session.rollback();
+      }
+   }
+
    @Test
    public void testOverlappingRebuildsKeepTransactions() throws Exception {
       final int numberOfMessages = 100;

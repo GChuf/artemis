@@ -17,6 +17,7 @@
 package org.apache.activemq.artemis.core.paging.impl;
 
 import java.lang.invoke.MethodHandles;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -622,12 +623,17 @@ public final class PagingManagerImpl implements PagingManager {
 
    private Future<Object> startRebuildCounters(Set<Long> storedLargeMessages) {
       Map<Long, PageTransactionInfo> transactionsSet = new HashMap<>();
+      List<PageTransactionInfo> unfinishedTransactions = new ArrayList<>();
       // making a copy
       transactions.forEach((a, b) -> {
          transactionsSet.put(a, b);
          // An open transaction may still have messages waiting to be written to a page, which the rebuild would not find.
          // Removing it would lose these messages once it commits, so only finished transactions can be orphaned.
-         b.setOrphaned(b.isCommit() || b.isRollback());
+         boolean finished = b.isCommit() || b.isRollback();
+         b.setOrphaned(finished);
+         if (!finished) {
+            unfinishedTransactions.add(b);
+         }
       });
       AtomicLong minLargeMessageID = new AtomicLong(Long.MAX_VALUE);
 
@@ -641,7 +647,7 @@ public final class PagingManagerImpl implements PagingManager {
       }
 
       currentStoreMap.forEach((address, pgStore) -> {
-         PageCounterRebuildManager rebuildManager = new PageCounterRebuildManager(this, pgStore, transactionsSet, storedLargeMessages, minLargeMessageID);
+         PageCounterRebuildManager rebuildManager = new PageCounterRebuildManager(this, pgStore, transactionsSet, unfinishedTransactions, storedLargeMessages, minLargeMessageID);
          logger.debug("Setting destination {} to rebuild counters", address);
          managerExecutor.execute(rebuildManager);
       });

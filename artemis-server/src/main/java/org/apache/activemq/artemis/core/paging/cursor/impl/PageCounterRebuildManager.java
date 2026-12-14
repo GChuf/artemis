@@ -18,7 +18,9 @@
 package org.apache.activemq.artemis.core.paging.cursor.impl;
 
 import io.netty.util.collection.IntObjectHashMap;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import org.apache.activemq.artemis.core.paging.PageTransactionInfo;
 import org.apache.activemq.artemis.core.paging.PagedMessage;
@@ -54,6 +56,8 @@ public class PageCounterRebuildManager implements Runnable {
    private final PagingManager pagingManager;
    private final StorageManager sm;
    private final Map<Long, PageTransactionInfo> transactions;
+   // transactions still open when the counters were reset, their commit is what adds the messages to the counters
+   private final Set<PageTransactionInfo> openTransactions = new HashSet<>();
    private boolean paging;
    private long limitPageId;
    private int limitMessageNr;
@@ -61,9 +65,13 @@ public class PageCounterRebuildManager implements Runnable {
    private final Set<Long> storedLargeMessages;
 
 
-   public PageCounterRebuildManager(PagingManager pagingManager, PagingStore store, Map<Long, PageTransactionInfo> transactions, Set<Long> storedLargeMessages, AtomicLong minPageTXIDFound) {
+   /**
+    * @param unfinishedTransactions the ones from {@code transactions} which were neither committed nor rolled back when
+    *                               these were copied
+    */
+   public PageCounterRebuildManager(PagingManager pagingManager, PagingStore store, Map<Long, PageTransactionInfo> transactions, Collection<PageTransactionInfo> unfinishedTransactions, Set<Long> storedLargeMessages, AtomicLong minPageTXIDFound) {
       // we make a copy of the data because we are allowing data to influx. We will consolidate the values at the end
-      initialize(store);
+      initialize(store, unfinishedTransactions);
       this.pagingManager = pagingManager;
       this.pgStore = store;
       this.sm = store.getStorageManager();
@@ -75,7 +83,7 @@ public class PageCounterRebuildManager implements Runnable {
     * this method will perform the copy from Acked recorded from the subscription into a separate data structure. So we
     * can count data while we consolidate at the end
     */
-   private void initialize(PagingStore store) {
+   private void initialize(PagingStore store, Collection<PageTransactionInfo> unfinishedTransactions) {
       store.writeLock();
       try {
          try {
@@ -108,6 +116,12 @@ public class PageCounterRebuildManager implements Runnable {
          } catch (Exception e) {
             logger.warn(e.getMessage(), e);
             limitPageId = store.getCurrentWritingPage();
+         }
+         for (PageTransactionInfo txInfo : unfinishedTransactions) {
+            // a transaction reloaded as prepared does not update the counters on commit, so rebuild() takes care of it
+            if (!txInfo.isCommit() && !txInfo.isRollback() && txInfo.getPreparedTransaction() == null) {
+               openTransactions.add(txInfo);
+            }
          }
          logger.trace("Copying page store ack information from address {}", store.getAddress());
          store.getCursorProvider().forEachSubscription(subscription -> {
@@ -291,7 +305,7 @@ public class PageCounterRebuildManager implements Runnable {
                      });
 
                   } else {
-                     boolean txIncluded = msg.getTransactionID() <= 0 || transactions == null || txInfo != null;
+                     boolean txIncluded = msg.getTransactionID() <= 0 || transactions == null || (txInfo != null && !txInfo.isRollback() && !openTransactions.contains(txInfo));
 
                      if (!txIncluded) {
                         logger.trace("TX is not included for {}", msg);
