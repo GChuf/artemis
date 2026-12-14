@@ -91,9 +91,17 @@ public class PageCounterRebuildManager implements Runnable {
                return;
             }
             store.getCursorProvider().counterRebuildStarted();
-            Page currentPage = store.getCurrentPage();
+            // The page writer does not take the lock held here, so it may be in the middle of opening a new page: there
+            // is no current page then, or it is already the new one while the writing page is still the previous one.
             limitPageId = store.getCurrentWritingPage();
-            limitMessageNr = currentPage.getNumberOfMessages();
+            Page currentPage = store.getCurrentPage();
+            if (currentPage != null) {
+               limitPageId = currentPage.getPageId();
+               limitMessageNr = currentPage.getNumberOfMessages();
+            } else {
+               // the last page is complete, nothing will be added to it
+               limitMessageNr = Integer.MAX_VALUE;
+            }
             if (logger.isTraceEnabled()) {
                logger.trace("PageCounterRebuild for {}, Current writing page {} and limit will be {} with lastMessage on last page={}", store.getStoreName(), store.getCurrentWritingPage(), limitPageId, limitMessageNr);
             }

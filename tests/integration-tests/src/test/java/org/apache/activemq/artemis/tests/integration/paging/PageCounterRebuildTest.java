@@ -25,32 +25,43 @@ import javax.jms.MessageProducer;
 import javax.jms.Session;
 import javax.jms.TextMessage;
 import java.lang.invoke.MethodHandles;
+import java.lang.management.ManagementFactory;
 import java.util.HashSet;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import org.apache.activemq.artemis.api.core.QueueConfiguration;
 import org.apache.activemq.artemis.api.core.RoutingType;
+import org.apache.activemq.artemis.api.core.SimpleString;
 import org.apache.activemq.artemis.api.core.client.ClientConsumer;
 import org.apache.activemq.artemis.api.core.client.ClientMessage;
 import org.apache.activemq.artemis.api.core.client.ClientProducer;
 import org.apache.activemq.artemis.api.core.client.ClientSession;
 import org.apache.activemq.artemis.api.core.client.ClientSessionFactory;
 import org.apache.activemq.artemis.api.core.client.ServerLocator;
+import org.apache.activemq.artemis.core.config.Configuration;
 import org.apache.activemq.artemis.core.paging.PagingManager;
+import org.apache.activemq.artemis.core.paging.PagingStore;
 import org.apache.activemq.artemis.core.paging.cursor.impl.PageSubscriptionCounterImpl;
+import org.apache.activemq.artemis.core.paging.impl.Page;
 import org.apache.activemq.artemis.core.paging.impl.PageTransactionInfoImpl;
+import org.apache.activemq.artemis.core.paging.impl.PagingStoreFactoryNIO;
+import org.apache.activemq.artemis.core.paging.impl.PagingStoreImpl;
 import org.apache.activemq.artemis.core.paging.cursor.impl.PageSubscriptionCounterImplAccessor;
 import org.apache.activemq.artemis.core.persistence.StorageManager;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.core.server.Queue;
+import org.apache.activemq.artemis.core.server.impl.ActiveMQServerImpl;
 import org.apache.activemq.artemis.core.server.impl.AddressInfo;
 import org.apache.activemq.artemis.core.settings.impl.AddressSettings;
+import org.apache.activemq.artemis.spi.core.security.ActiveMQSecurityManagerImpl;
 import org.apache.activemq.artemis.tests.util.ActiveMQTestBase;
 import org.apache.activemq.artemis.tests.util.CFUtil;
 import org.apache.activemq.artemis.tests.util.Wait;
@@ -419,6 +430,82 @@ public class PageCounterRebuildTest extends ActiveMQTestBase {
          message.acknowledge();
       }
       session.commit();
+   }
+
+   @Test
+   public void testRebuildWhileClosingFullPage() throws Exception {
+      // the full page is closed, and the new one does not exist yet
+      testRebuildWhileOpeningNewPage(store -> null);
+   }
+
+   @Test
+   public void testRebuildWhileOpeningNewPage() throws Exception {
+      // the new page is in place, but getCurrentWritingPage still returns the previous one
+      testRebuildWhileOpeningNewPage(store -> {
+         try {
+            return store.newPageObject(store.getCurrentWritingPage() + 1);
+         } catch (Exception e) {
+            throw new IllegalStateException(e);
+         }
+      });
+   }
+
+   /**
+    * The rebuild can start at any moment while the page writer replaces a full page. The messages on the last page must
+    * still be found, or their transactions would be removed.
+    */
+   private void testRebuildWhileOpeningNewPage(Function<PagingStoreImpl, Page> pageDuringRebuild) throws Exception {
+      final int numberOfMessages = 10;
+      final AtomicBoolean openingPage = new AtomicBoolean(false);
+
+      Configuration configuration = createDefaultConfig(0, true);
+      ActiveMQServer server = new ActiveMQServerImpl(configuration, ManagementFactory.getPlatformMBeanServer(), new ActiveMQSecurityManagerImpl()) {
+         @Override
+         protected PagingStoreFactoryNIO getPagingStoreFactory() {
+            return new PagingStoreFactoryNIO(getStorageManager(), getConfiguration().getPagingLocation(), getConfiguration().getPageSyncTimeout(), getScheduledPool(), getExecutorFactory(), getConfiguration().isJournalSyncNonTransactional(), null) {
+               @Override
+               public synchronized PagingStore newStore(SimpleString address, AddressSettings settings) {
+                  return new PagingStoreImpl(address, getScheduledExecutor(), getConfiguration().getPageSyncTimeout(), getPagingManager(), getStorageManager(), null, this, address, settings, getExecutorFactory().getExecutor(), isSyncNonTransactional()) {
+                     @Override
+                     public Page getCurrentPage() {
+                        return openingPage.get() ? pageDuringRebuild.apply(this) : super.getCurrentPage();
+                     }
+                  };
+               }
+            };
+         }
+      };
+      addServer(server);
+      server.start();
+
+      String queueName = getName();
+      server.addAddressInfo(new AddressInfo(queueName).addRoutingType(RoutingType.ANYCAST));
+      Queue serverQueue = server.createQueue(QueueConfiguration.of(queueName).setRoutingType(RoutingType.ANYCAST));
+      serverQueue.getPagingStore().startPaging();
+
+      ServerLocator locator = createInVMNonHALocator();
+      ClientSessionFactory sessionFactory = createSessionFactory(locator);
+      ClientSession session = addClientSession(sessionFactory.createSession(false, false, true));
+      ClientProducer producer = session.createProducer(queueName);
+      for (int i = 0; i < numberOfMessages; i++) {
+         producer.send(session.createMessage(true));
+      }
+      session.commit();
+
+      PagingManager pagingManager = server.getPagingManager();
+      assertEquals(1, pagingManager.getTransactions().size());
+
+      Future<Object> rebuild;
+      openingPage.set(true);
+      try {
+         rebuild = pagingManager.rebuildCounters(null);
+      } finally {
+         openingPage.set(false);
+      }
+      rebuild.get(30, TimeUnit.SECONDS);
+
+      assertEquals(1, pagingManager.getTransactions().size(), "the rebuild removed a transaction that is still in use");
+      Wait.assertEquals((long) numberOfMessages, serverQueue::getMessageCount, 5000, 10);
    }
 
    @Test
