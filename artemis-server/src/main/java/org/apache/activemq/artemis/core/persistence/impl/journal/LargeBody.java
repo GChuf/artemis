@@ -252,11 +252,9 @@ public class LargeBody {
    }
 
    public void referenceOriginalMessage(final LargeBody original) {
-      if (original.isPaged()) {
-         this.setPaged();
-      }
-
-      if (this.paged) {
+      // The copy has its own file. It must not be marked as paged because the original was: if its destination is not
+      // paging, the file would never be deleted. The paging store marks the copy when it is actually paged.
+      if (this.paged || original.isPaged()) {
          message.toMessage().removeAnnotation(Message.HDR_ORIG_MESSAGE_ID);
       }
    }
