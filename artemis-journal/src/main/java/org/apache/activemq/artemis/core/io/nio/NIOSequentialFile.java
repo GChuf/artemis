@@ -17,6 +17,7 @@
 package org.apache.activemq.artemis.core.io.nio;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
@@ -99,6 +100,37 @@ public class NIOSequentialFile extends AbstractSequentialFile {
    @Override
    public synchronized void open() throws IOException {
       open(maxIO, true);
+   }
+
+   @Override
+   public synchronized boolean openReadOnly() throws IOException {
+      try {
+         rfile = new RandomAccessFile(getFile(), "r");
+      } catch (FileNotFoundException e) {
+         // thrown when the file does not exist, but also when it can't be opened
+         if (!getFile().exists()) {
+            return false;
+         }
+         factory.onIOError(new ActiveMQIOErrorException(e.getMessage(), e), e.getMessage(), this);
+         throw e;
+      }
+
+      try {
+         channel = rfile.getChannel();
+
+         fileSize = channel.size();
+
+         if (DEBUG_OPENS) {
+            getDebugCounter(new Exception("open")).incrementAndGet();
+            getDebugCounter("open").incrementAndGet();
+         }
+         return true;
+      } catch (ClosedChannelException e) {
+         throw e;
+      } catch (IOException e) {
+         factory.onIOError(new ActiveMQIOErrorException(e.getMessage(), e), e.getMessage(), this);
+         throw e;
+      }
    }
 
    @Override

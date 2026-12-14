@@ -115,10 +115,10 @@ public final class Page {
       if (messages == null) {
          boolean wasOpen = file.isOpen();
          if (!wasOpen) {
-            if (!file.exists()) {
+            // the page can be deleted at any time by the cleanup, and reading it must not create the file again
+            if (!file.openReadOnly()) {
                return EmptyList.getEmptyList();
             }
-            file.open();
          }
          messages = read(storageManager);
          if (!wasOpen) {
@@ -234,6 +234,20 @@ public final class Page {
          file.position(0);
       }
       return isOpen;
+   }
+
+   /**
+    * Open the page for reading, without creating its file if it was deleted.
+    *
+    * @return {@code false} if the file does not exist
+    */
+   public synchronized boolean openReadOnly() throws Exception {
+      if (!file.isOpen() && !file.openReadOnly()) {
+         return false;
+      }
+      size = file.size();
+      file.position(0);
+      return true;
    }
 
    public void close(boolean sendReplicaClose) throws Exception {

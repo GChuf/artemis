@@ -219,13 +219,11 @@ public class PageCounterRebuildManager implements Runnable {
          logger.debug("{} reading paging {} of {}", pgStore.getAddress(), pgid, limitPageId);
          Page page = pgStore.newPageObject(pgid);
 
-         if (!page.getFile().exists()) {
-            if (logger.isDebugEnabled()) {
-               logger.trace("Skipping page {} on store {}", pgid, pgStore.getAddress());
-            }
+         // the page can be deleted at any time by the cleanup, and reading it must not create the file again
+         if (!page.openReadOnly()) {
+            logger.trace("Skipping page {} on store {}", pgid, pgStore.getAddress());
             continue;
          }
-         page.open(false);
          LinkedList<PagedMessage> msgs = page.read(sm);
          page.close(false, false);
 

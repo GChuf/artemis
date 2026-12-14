@@ -17,6 +17,7 @@
 package org.apache.activemq.artemis.tests.unit.core.journal.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -71,6 +72,23 @@ public abstract class SequentialFileFactoryTestBase extends ActiveMQTestBase {
       List<String> list = fileFactory.listFiles("tmp");
       assertNotNull(list);
       assertEquals(0, list.size());
+   }
+
+   @Test
+   public void testOpenReadOnly() throws Exception {
+      SequentialFile file = factory.createSequentialFile("readOnly.amq");
+      assertFalse(file.openReadOnly());
+      assertFalse(file.isOpen());
+      assertFalse(file.exists(), "the file should not be created");
+
+      file.open();
+      file.fill(factory.getAlignment());
+      file.close();
+
+      assertTrue(file.openReadOnly());
+      assertTrue(file.isOpen());
+      file.close();
+      assertFalse(file.isOpen());
    }
 
    @Test

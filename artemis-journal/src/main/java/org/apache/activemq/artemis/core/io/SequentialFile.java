@@ -46,6 +46,20 @@ public interface SequentialFile {
     */
    void open(int maxIO, boolean useExecutor) throws Exception;
 
+   /**
+    * Open an existing file for reading. Unlike {@link #open()}, implementations should never create the file, even if it
+    * is deleted by another thread during this call.
+    *
+    * @return {@code false} if the file does not exist, in which case it is not open after this call
+    */
+   default boolean openReadOnly() throws Exception {
+      if (!exists()) {
+         return false;
+      }
+      open();
+      return true;
+   }
+
    ByteBuffer map(int position, long size) throws IOException;
 
    boolean fits(int size);

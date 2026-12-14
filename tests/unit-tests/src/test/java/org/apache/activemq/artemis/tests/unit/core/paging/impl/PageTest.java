@@ -17,6 +17,7 @@
 package org.apache.activemq.artemis.tests.unit.core.paging.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.ByteBuffer;
@@ -49,6 +50,7 @@ import org.apache.activemq.artemis.utils.collections.LinkedListIterator;
 import org.apache.activemq.artemis.utils.critical.EmptyCriticalAnalyzer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 public class PageTest extends ActiveMQTestBase {
 
@@ -84,6 +86,25 @@ public class PageTest extends ActiveMQTestBase {
    public void testPageWithNIO() throws Exception {
       recreateDirectory(getTestDir());
       testAdd(new NIOSequentialFileFactory(getTestDirfile(), 1), 1000);
+   }
+
+   /**
+    * The cleanup can delete the page right after a reader checked that its file exists. The reader must not create an
+    * empty file in its place.
+    */
+   @Test
+   public void testReadDeletedPageDoesNotCreateFile() throws Exception {
+      recreateDirectory(getTestDir());
+      SequentialFileFactory factory = new NIOSequentialFileFactory(getTestDirfile(), 1);
+      SequentialFile file = Mockito.spy(factory.createSequentialFile("00010.page"));
+      Mockito.doReturn(true).when(file).exists();
+
+      Page page = new Page(SimpleString.of("something"), new NullStorageManager(), factory, file, 10);
+      assertEquals(0, page.getMessages().size());
+      assertFalse(page.openReadOnly());
+      assertFalse(page.isOpen());
+
+      assertEquals(0, factory.listFiles("page").size());
    }
 
    @Test
