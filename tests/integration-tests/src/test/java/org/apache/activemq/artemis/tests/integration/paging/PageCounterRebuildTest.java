@@ -63,6 +63,7 @@ import org.slf4j.LoggerFactory;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -368,6 +369,55 @@ public class PageCounterRebuildTest extends ActiveMQTestBase {
       ClientMessage message = consumer.receive(5000);
       assertNotNull(message, "the message was lost although its transaction was committed");
       message.acknowledge();
+      session.commit();
+   }
+
+   /**
+    * The rebuild started with the server can still be running when another one is requested.
+    */
+   @Test
+   public void testOverlappingRebuildsKeepTransactions() throws Exception {
+      final int numberOfMessages = 100;
+
+      ActiveMQServer server = createServer(true, true);
+      server.start();
+
+      String queueName = getName();
+      server.addAddressInfo(new AddressInfo(queueName).addRoutingType(RoutingType.ANYCAST));
+      Queue serverQueue = server.createQueue(QueueConfiguration.of(queueName).setRoutingType(RoutingType.ANYCAST));
+      serverQueue.getPagingStore().startPaging();
+
+      PagingManager pagingManager = server.getPagingManager();
+
+      ServerLocator locator = createInVMNonHALocator();
+      ClientSessionFactory sessionFactory = createSessionFactory(locator);
+      ClientSession session = addClientSession(sessionFactory.createSession(false, false, true));
+      ClientProducer producer = session.createProducer(queueName);
+      for (int i = 0; i < numberOfMessages; i++) {
+         producer.send(session.createMessage(true));
+         session.commit();
+      }
+      assertEquals(numberOfMessages, pagingManager.getTransactions().size());
+
+      Future<Object> rebuild = null;
+      for (int round = 0; round < 20; round++) {
+         for (int i = 0; i < 100; i++) {
+            rebuild = pagingManager.rebuildCounters(null);
+         }
+         rebuild.get(30, TimeUnit.SECONDS);
+         assertEquals(numberOfMessages, pagingManager.getTransactions().size(), "a rebuild removed transactions that are still in use");
+      }
+
+      // a new rebuild is accepted as soon as the previous one is done
+      assertNotSame(rebuild, pagingManager.rebuildCounters(null));
+
+      session.start();
+      ClientConsumer consumer = session.createConsumer(queueName);
+      for (int i = 0; i < numberOfMessages; i++) {
+         ClientMessage message = consumer.receive(5000);
+         assertNotNull(message, "lost messages after " + i);
+         message.acknowledge();
+      }
       session.commit();
    }
 

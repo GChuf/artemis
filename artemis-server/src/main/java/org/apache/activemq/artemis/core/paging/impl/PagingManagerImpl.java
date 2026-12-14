@@ -484,6 +484,8 @@ public final class PagingManagerImpl implements PagingManager {
 
    private volatile boolean rebuildingPageCounters;
 
+   // guarded by this
+   private Future<Object> rebuildCountersTask;
 
    @Override
    public boolean isRebuildingCounters() {
@@ -601,10 +603,24 @@ public final class PagingManagerImpl implements PagingManager {
    }
 
    @Override
-   public Future<Object> rebuildCounters(Set<Long> storedLargeMessages) {
+   public synchronized Future<Object> rebuildCounters(Set<Long> storedLargeMessages) {
       if (rebuildingPageCounters) {
+         // The orphaned mark on the transactions is shared, so a second rebuild would make the first one
+         // remove transactions that are still in use.
          logger.debug("Rebuild page counters is already underway, ignoring call");
+         return rebuildCountersTask;
       }
+      rebuildingPageCounters = true;
+      try {
+         rebuildCountersTask = startRebuildCounters(storedLargeMessages);
+         return rebuildCountersTask;
+      } catch (Throwable e) {
+         rebuildingPageCounters = false;
+         throw e;
+      }
+   }
+
+   private Future<Object> startRebuildCounters(Set<Long> storedLargeMessages) {
       Map<Long, PageTransactionInfo> transactionsSet = new HashMap<>();
       // making a copy
       transactions.forEach((a, b) -> {
@@ -632,10 +648,11 @@ public final class PagingManagerImpl implements PagingManager {
 
       managerExecutor.execute(() -> cleanupPageTransactions(transactionsSet, currentStoreMap));
 
+      // the flag is cleared before the task completes, so a caller waiting on the task can start another rebuild
+      managerExecutor.execute(() -> rebuildingPageCounters = false);
+
       FutureTask<Object> task = new FutureTask<>(() -> null);
       managerExecutor.execute(task);
-
-      managerExecutor.execute(() -> rebuildingPageCounters = false);
 
       return task;
    }
