@@ -31,15 +31,9 @@ Type=exec
 #Path of the broker instance
 Environment=${environment}
 
-#Console log pattern. Each message is prefixed with its syslog priority, so journald records its level
-#Note that % must be escaped as %% in systemd unit files
-Environment="ARTEMIS_CONSOLE_PATTERN=<%%level{FATAL=2, ERROR=3, WARN=4, INFO=6, DEBUG=7, TRACE=7}>%%-5level [%%logger] %%msg%%n"
-
-#Disable logging to log/artemis.log, the broker logs to journald only
-Environment="ARTEMIS_FILE_LEVEL=OFF"
-
-#Write console logs straight to the standard output piped to journald, bypassing System.out, which is faster
-Environment="ARTEMIS_CONSOLE_DIRECT=true"
+#Logging configuration in the broker instance etc directory, used instead of log4j2.properties.
+#It logs to journald only, with the level of each message recorded as its journald priority
+Environment="LOGGING_ARGS=-Dlog4j2.configurationFile=log4j2-systemd.properties"
 
 #Command that starts the broker
 ExecStart=${exec-start}

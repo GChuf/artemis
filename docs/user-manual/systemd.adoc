@@ -35,9 +35,22 @@ Once the service is enabled (see <<installing-the-systemd-service>>), the broker
 
 == Logging
 
-When running as a service, the broker logs to journald only.
-The service file achieves this by setting the `ARTEMIS_CONSOLE_PATTERN` and `ARTEMIS_FILE_LEVEL` environment variables, which are read by `etc/log4j2.properties` (see xref:logging.adoc[Logging]).
+When running as a service, the broker uses `etc/log4j2-systemd.properties` instead of `etc/log4j2.properties`.
+The service file selects it by setting the `LOGGING_ARGS` environment variable:
+
+[,ini]
+----
+Environment="LOGGING_ARGS=-Dlog4j2.configurationFile=log4j2-systemd.properties"
+----
+
+`log4j2-systemd.properties` has the same loggers as `log4j2.properties`, but it logs to the console only, which systemd forwards to journald, so `log/artemis.log` is not written.
+Changes to logger levels made in `log4j2.properties` therefore do not apply to the service; make them in `log4j2-systemd.properties` instead (see xref:logging.adoc[Logging]).
+Audit logging, when enabled, is still written to `log/audit.log`.
+
 Read the logs with `journalctl -u artemis`, or only warnings and errors with `journalctl -u artemis -p warning`.
+Each console message is prefixed with its syslog priority (e.g. `<4>` for `WARN`), which journald strips from the message and stores as the priority of the entry.
+Only the first line of a multi-line message, such as a stack trace, carries the priority.
+The console messages have no date and time, as journald timestamps every line.
 
 [WARNING]
 ====

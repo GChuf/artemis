@@ -87,6 +87,7 @@ public class Create extends InstallAbstract {
    public static final String ETC_ARTEMIS_UTILITY_PROFILE = "artemis-utility.profile";
    public static final String ETC_LOG4J2_PROPERTIES = "log4j2.properties";
    public static final String ETC_LOG4J2_UTILITY_PROPERTIES = "log4j2-utility.properties";
+   public static final String ETC_LOG4J2_SYSTEMD_PROPERTIES = "log4j2-systemd.properties";
    public static final String ETC_BOOTSTRAP_XML = "bootstrap.xml";
    public static final String ETC_MANAGEMENT_XML = "management.xml";
    public static final String ETC_BROKER_XML = "broker.xml";
@@ -578,6 +579,7 @@ public class Create extends InstallAbstract {
    public void generateSystemdService(File etcFolder) throws Exception {
       final File systemdService = new File(etcFolder, ARTEMIS_SERVICE_SYSTEMD);
       writeSystemdService(systemdService, force);
+      writeEtc(ETC_LOG4J2_SYSTEMD_PROPERTIES, etcFolder, null, false);
       printSystemdServiceInstructions(getActionContext(), systemdService);
    }
 
