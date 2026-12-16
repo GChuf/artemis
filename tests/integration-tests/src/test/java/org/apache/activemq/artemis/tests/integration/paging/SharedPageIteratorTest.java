@@ -138,6 +138,28 @@ public class SharedPageIteratorTest extends ActiveMQTestBase {
       Wait.assertEquals(0L, queue::getMessageCount, 5000, 10);
    }
 
+   /** two transactions the queue already passed commit in reverse order, then a filtered delete that matches nothing */
+   @Test
+   public void redeliveriesDuringFilteredDelete() throws Exception {
+      ClientSession tx1 = addClientSession(sf.createSession(false, false, false));
+      ClientSession tx2 = addClientSession(sf.createSession(false, false, false));
+      send(tx1, "tx1", 1, "white");
+      send(session, "a", 25, "white");
+      send(tx2, "tx2", 1, "white");
+      send(session, "b", 300, "white");
+      waitDepaged();
+      tx2.commit();
+      tx1.commit();
+
+      assertEquals(0, queue.deleteMatchingReferences(FilterImpl.createFilter("color='none'")));
+
+      List<String> ids = drain();
+      assertEquals(1, copies(ids, "tx1-0"), "copies of tx1-0, received " + ids.size() + ", messageCount=" + queue.getMessageCount());
+      assertEquals(1, copies(ids, "tx2-0"), "copies of tx2-0, received " + ids.size() + ", messageCount=" + queue.getMessageCount());
+      assertEquals(327, ids.size());
+      Wait.assertEquals(0L, queue::getMessageCount, 5000, 10);
+   }
+
    /** the queue passed an open transaction, it commits, and its message is deleted before the queue redelivers it */
    @Test
    public void deleteCommittedRedelivery() throws Exception {
@@ -272,6 +294,28 @@ public class SharedPageIteratorTest extends ActiveMQTestBase {
          PageCursorProviderTestAccessor.cleanup(store.getCursorProvider());
          return store.isPaging();
       }, 5000, 10);
+   }
+
+   /** a move limited to one message ends while the iterator holds the next redelivery */
+   @Test
+   public void limitedMoveWithPrefetchedRedelivery() throws Exception {
+      ClientSession tx1 = addClientSession(sf.createSession(false, false, false));
+      ClientSession tx2 = addClientSession(sf.createSession(false, false, false));
+      ClientSession tx3 = addClientSession(sf.createSession(false, false, false));
+      send(tx1, "tx1", 1, "white");
+      send(session, "a", 25, "white");
+      send(tx2, "tx2", 1, "red");
+      send(tx3, "tx3", 1, "white");
+      send(session, "b", 300, "white");
+      waitDepaged();
+      tx3.commit();
+      tx2.commit();
+      tx1.commit();
+      assertEquals(1, queue.moveReferences(100, FilterImpl.createFilter("color='red'"), OTHER, false, 1, null));
+      List<String> ids = drain();
+      assertEquals(1, copies(ids, "tx1-0"), "copies of tx1-0, received " + ids.size() + ", messageCount=" + queue.getMessageCount());
+      assertEquals(327, ids.size());
+      Wait.assertEquals(0L, queue::getMessageCount, 5000, 10);
    }
 
    /** hasNext reads ahead, remove must still remove what next returned */

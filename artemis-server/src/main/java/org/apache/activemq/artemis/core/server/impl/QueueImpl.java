@@ -2127,10 +2127,12 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
 
          if (pageIterator != null) {
             PagePosition resetPosition = pageIterator.getPosition();
+            PagedReference inProcess = null;
 
             try {
                while (pageIterator.hasNext() && !messageAction.expectedHitsReached(count)) {
                   PagedReference reference = pageIterator.next();
+                  inProcess = reference;
                   boolean matched = messageAction.match(reference);
                   boolean acted = false;
 
@@ -2149,13 +2151,14 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                      addTail(reference, false);
                      if (!needsDepage()) {
                         ActiveMQServerLogger.LOGGER.preventQueueManagementToFloodMemory(operationName, String.valueOf(QueueImpl.this.getName()));
+                        inProcess = null;
                         break;
                      }
                   } else {
-                     if (resetPosition == null) {
-                        resetPosition = reference.getPagedMessage().newPositionObject();
-                     }
+                     resetPosition = lowestPosition(resetPosition, reference);
                   }
+
+                  inProcess = null;
 
                   if (matched) {
                      txCount++;
@@ -2169,6 +2172,10 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
                   }
                }
             } finally {
+               // the message the operation failed on was not removed either
+               if (inProcess != null) {
+                  resetPosition = lowestPosition(resetPosition, inProcess);
+               }
                if (resetPosition != null) {
                   pageIterator.setPosition(resetPosition);
                }
@@ -2191,6 +2198,17 @@ public class QueueImpl extends CriticalComponentImpl implements Queue {
          depagePending = false;
          forceDelivery();
       }
+   }
+
+   /**
+    * Redeliveries of committed transactions are not read in page order, so a message left on the pages can be before
+    * the position the iterator started from, or before the other messages left there.
+    */
+   private static PagePosition lowestPosition(PagePosition position, PagedReference reference) {
+      if (position == null || reference.getPagedMessage().getPageNumber() < position.getPageNr()) {
+         return reference.getPagedMessage().newPositionObject();
+      }
+      return position;
    }
 
    @Override

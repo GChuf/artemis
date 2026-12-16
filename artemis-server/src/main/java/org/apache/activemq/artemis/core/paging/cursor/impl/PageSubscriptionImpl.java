@@ -1493,10 +1493,15 @@ public final class PageSubscriptionImpl implements PageSubscription {
 
       @Override
       public synchronized void setPosition(PagePosition position) {
-         cachedNext = null;
+         long page = position.getPageNr();
+         if (cachedNext != null) {
+            // it is read again from its page, which is before the given position if it is a redelivery
+            page = Math.min(page, cachedNext.getPagedMessage().getPageNumber());
+            cachedNext = null;
+         }
          currentDelivery = null;
          lastDelivery = null;
-         initPage(position.getPageNr());
+         initPage(page);
       }
 
       @Override
