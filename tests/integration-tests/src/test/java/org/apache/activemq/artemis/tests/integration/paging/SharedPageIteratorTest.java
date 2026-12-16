@@ -36,6 +36,8 @@ import org.apache.activemq.artemis.api.core.client.ServerLocator;
 import org.apache.activemq.artemis.core.filter.Filter;
 import org.apache.activemq.artemis.core.filter.impl.FilterImpl;
 import org.apache.activemq.artemis.core.paging.PagingStore;
+import org.apache.activemq.artemis.core.paging.cursor.PageIterator;
+import org.apache.activemq.artemis.core.paging.cursor.PagedReference;
 import org.apache.activemq.artemis.core.paging.cursor.impl.PageCursorProviderTestAccessor;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.core.server.Queue;
@@ -222,6 +224,21 @@ public class SharedPageIteratorTest extends ActiveMQTestBase {
          PageCursorProviderTestAccessor.cleanup(store.getCursorProvider());
          return store.isPaging();
       }, 5000, 10);
+   }
+
+   /** hasNext reads ahead, remove must still remove what next returned */
+   @Test
+   public void removeAfterHasNext() throws Exception {
+      queue.pause();
+      send(session, "m", 3, "white");
+      try (PageIterator iterator = queue.getPageSubscription().iterator()) {
+         assertTrue(iterator.hasNext());
+         PagedReference first = iterator.next();
+         assertTrue(iterator.hasNext());
+         assertEquals(first, iterator.removeLastElement());
+         assertTrue(iterator.hasNext());
+         assertEquals("m-1", iterator.next().getMessage().getStringProperty("id"));
+      }
    }
 
    /** the expiry scan looks for the next paged message between the next and remove calls of a purge */
