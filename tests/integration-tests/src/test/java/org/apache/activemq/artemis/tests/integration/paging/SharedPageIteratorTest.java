@@ -155,6 +155,35 @@ public class SharedPageIteratorTest extends ActiveMQTestBase {
       Wait.assertEquals(0L, queue::getMessageCount, 5000, 10);
    }
 
+   /** a browser keeps a page in memory while a filtered delete completes it and the cleanup deletes it */
+   @Test
+   public void deletedPageHeldByBrowser() throws Exception {
+      queue.pause();
+      send(session, "gray", 1, "gray");
+      send(session, "black", 100, "black");
+      send(session, "white", 5, "white");
+      try (PageIterator browser = queue.getPageSubscription().iterator(true)) {
+         PagedReference ref = null;
+         while (browser.hasNext() && (ref = browser.next()).getPagedMessage().getPageNumber() < 5) {
+            continue;
+         }
+         assertEquals(5, ref.getPagedMessage().getPageNumber());
+
+         long pages = store.getNumberOfPages();
+         assertEquals(100, queue.deleteMatchingReferences(FilterImpl.createFilter("color='black'")));
+         Wait.assertTrue(() -> {
+            PageCursorProviderTestAccessor.cleanup(store.getCursorProvider());
+            return store.getNumberOfPages() <= 4;
+         }, 5000, 10);
+         assertTrue(pages > 8);
+
+         queue.resume();
+         List<String> ids = drain();
+         assertEquals(6, ids.size(), "received " + ids + ", messageCount=" + queue.getMessageCount());
+      }
+      Wait.assertEquals(0L, queue::getMessageCount, 5000, 10);
+   }
+
    private int restartAndDrain() throws Exception {
       session.close();
       sf.close();
