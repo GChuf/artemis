@@ -119,6 +119,25 @@ public class SharedPageIteratorTest extends ActiveMQTestBase {
       return ids.stream().filter(id::equals).count();
    }
 
+   /** a filtered delete passes a message whose transaction is open, the transaction commits afterwards */
+   @Test
+   public void openTransactionDuringFilteredDelete() throws Exception {
+      queue.pause();
+      send(session, "white", 1, "white");
+      ClientSession tx = addClientSession(sf.createSession(false, false, false));
+      send(tx, "tx", 1, "white");
+      send(session, "black", 20, "black");
+
+      assertEquals(20, queue.deleteMatchingReferences(FilterImpl.createFilter("color='black'")));
+      queue.resume();
+      Wait.assertEquals(1, () -> ((QueueImpl) queue).getNumberOfReferences(), 5000, 10);
+      tx.commit();
+
+      List<String> ids = drain();
+      assertEquals(1, copies(ids, "tx-0"), "copies of tx-0 in " + ids + ", messageCount=" + queue.getMessageCount());
+      Wait.assertEquals(0L, queue::getMessageCount, 5000, 10);
+   }
+
    /** the queue passed an open transaction, it commits, and its message is deleted before the queue redelivers it */
    @Test
    public void deleteCommittedRedelivery() throws Exception {
