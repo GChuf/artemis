@@ -23,7 +23,7 @@ package org.apache.activemq.artemis.core.persistence;
  */
 public class PersisterIDs {
 
-   public static final int MAX_PERSISTERS = 7;
+   public static final int MAX_PERSISTERS = 8;
 
    public static final byte CoreLargeMessagePersister_ID = (byte)0;
 
@@ -40,5 +40,7 @@ public class PersisterIDs {
    public static final byte AMQPMessagePersisterV4_ID = (byte)6;
 
    public static final byte AMQPLargeMessagePersisterV2_ID = (byte)7;
+
+   public static final byte OpenWireMessagePersister_ID = (byte)8;
 
 }

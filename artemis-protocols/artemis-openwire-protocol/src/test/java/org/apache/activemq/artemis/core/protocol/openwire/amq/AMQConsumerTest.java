@@ -63,7 +63,7 @@ public class AMQConsumerTest {
       assertEquals(CID_ID, artemisMessage.getStringProperty(MessageUtil.CONNECTION_ID_PROPERTY_NAME_STRING));
       MessageReference messageReference = new MessageReferenceImpl(artemisMessage, Mockito.mock(Queue.class));
       AMQConsumer amqConsumer = getConsumer(0);
-      amqConsumer.handleDeliver(messageReference, (ICoreMessage) artemisMessage);
+      amqConsumer.handleDeliver(messageReference, artemisMessage);
       assertEquals(CID_ID, artemisMessage.getStringProperty(MessageUtil.CONNECTION_ID_PROPERTY_NAME_STRING));
    }
 

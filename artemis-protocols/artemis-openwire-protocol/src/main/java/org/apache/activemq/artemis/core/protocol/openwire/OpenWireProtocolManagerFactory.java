@@ -20,6 +20,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.activemq.artemis.api.core.BaseInterceptor;
+import org.apache.activemq.artemis.api.core.Message;
+import org.apache.activemq.artemis.core.persistence.Persister;
 import org.apache.activemq.artemis.core.server.ActiveMQServer;
 import org.apache.activemq.artemis.spi.core.protocol.AbstractProtocolManagerFactory;
 import org.apache.activemq.artemis.spi.core.protocol.ProtocolManager;
@@ -35,6 +37,14 @@ public class OpenWireProtocolManagerFactory extends AbstractProtocolManagerFacto
    private static final String MODULE_NAME = "artemis-openwire-protocol";
 
    private static String[] SUPPORTED_PROTOCOLS = {OPENWIRE_PROTOCOL_NAME};
+
+   @SuppressWarnings("unchecked")
+   private static final Persister<Message>[] PERSISTERS = new Persister[]{OpenWireMessagePersister.getInstance()};
+
+   @Override
+   public Persister<Message>[] getPersister() {
+      return PERSISTERS;
+   }
 
    @Override
    public ProtocolManager createProtocolManager(final ActiveMQServer server,

@@ -89,7 +89,13 @@ public class AMQSession implements SessionCallback {
    // The sessionWireformat used by the session
    // this object is meant to be used per thread / session
    // so we make a new one per AMQSession
+   // the part of a stored message which is neither body nor properties
+   private static final int LARGE_MESSAGE_MARGIN = 1024;
+
    private final OpenWireFormat protocolManagerWireFormat;
+
+   // the encoding used to store messages: the default options don't keep any state between messages
+   private final OpenWireFormat storeWireFormat = new OpenWireFormat();
 
    private final OpenWireProtocolManager protocolManager;
 
@@ -301,7 +307,7 @@ public class AMQSession implements SessionCallback {
       AMQConsumer theConsumer = (AMQConsumer) consumer.getProtocolData();
       //clear up possible rolledback ids.
       theConsumer.removeRolledback(ref);
-      return theConsumer.handleDeliver(ref, ref.getMessage().toCore());
+      return theConsumer.handleDeliver(ref, ref.getMessage());
    }
 
    @Override
@@ -384,8 +390,13 @@ public class AMQSession implements SessionCallback {
       }
 
       final int maxInflatedMessageDataSize = protocolManager.getOpenwireMaxInflatedMessageDataSize();
-      final org.apache.activemq.artemis.api.core.Message originalCoreMsg =
-         OpenWireMessageConverter.inbound(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize);
+      final org.apache.activemq.artemis.api.core.Message originalCoreMsg;
+      if (messageSend.getSize() + LARGE_MESSAGE_MARGIN > server.getStorageManager().getMaxRecordSize()) {
+         // this will be stored as a core large message, which has to carry everything an OpenWire consumer needs
+         originalCoreMsg = OpenWireMessageConverter.convertToCore(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize, true);
+      } else {
+         originalCoreMsg = OpenWireMessageConverter.inbound(messageSend, storeWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize);
+      }
 
       assert clientId.toString().equals(this.connection.getState().getInfo().getClientId()) : "Session cached clientId must be the same of the connection";
       originalCoreMsg.putStringProperty(MessageUtil.CONNECTION_ID_PROPERTY_NAME, clientId);

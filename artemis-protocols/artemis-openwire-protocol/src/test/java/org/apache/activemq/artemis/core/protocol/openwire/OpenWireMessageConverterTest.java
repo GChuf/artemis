@@ -144,7 +144,7 @@ public class OpenWireMessageConverterTest {
 
    @Test
    public void testEmptyMapMessage() throws Exception {
-      CoreMessage artemisMessage = (CoreMessage) OpenWireMessageConverter.inbound(new ActiveMQMapMessage().getMessage(), openWireFormat, null);
+      CoreMessage artemisMessage = (CoreMessage) OpenWireMessageConverter.inbound(new ActiveMQMapMessage().getMessage(), openWireFormat, null).toCore();
       assertEquals(Message.MAP_TYPE, artemisMessage.getType());
       ActiveMQBuffer buffer = artemisMessage.getDataBuffer();
       TypedProperties map = new TypedProperties();
@@ -160,12 +160,12 @@ public class OpenWireMessageConverterTest {
       classicMessage.setProducerId(new ProducerId(PRODUCER_ID));
       classicMessage.setMessageId(new MessageId("1:1:1"));
       Message artemisMessage = OpenWireMessageConverter.inbound(classicMessage.getMessage(), openWireFormat, null);
-      assertEquals(PRODUCER_ID, artemisMessage.getStringProperty(OpenWireConstants.AMQ_MSG_PRODUCER_ID));
+      assertFalse(artemisMessage.toCore().containsProperty(OpenWireConstants.AMQ_MSG_PRODUCER_ID));
 
       MessageReference messageReference = new MessageReferenceImpl(artemisMessage, Mockito.mock(Queue.class));
       AMQConsumer amqConsumer = Mockito.mock(AMQConsumer.class);
       Mockito.when(amqConsumer.getOpenwireDestination()).thenReturn(destination);
-      MessageDispatch classicMessageDispatch = OpenWireMessageConverter.createMessageDispatch(messageReference, (ICoreMessage) artemisMessage, openWireFormat, amqConsumer, nodeUUID, 0);
+      MessageDispatch classicMessageDispatch = OpenWireMessageConverter.createMessageDispatch(messageReference, artemisMessage, openWireFormat, amqConsumer, nodeUUID, 0);
       assertEquals(PRODUCER_ID, classicMessageDispatch.getMessage().getProducerId().toString());
    }
 
@@ -245,12 +245,12 @@ public class OpenWireMessageConverterTest {
       ActiveMQMessage classicMessage = new ActiveMQMessage();
       classicMessage.setMessageId(new MessageId(MESSAGE_ID));
       Message artemisMessage = OpenWireMessageConverter.inbound(classicMessage.getMessage(), openWireFormat, null);
-      assertEquals(MESSAGE_ID, artemisMessage.getStringProperty(OpenWireConstants.AMQ_MSG_MESSAGE_ID));
+      assertFalse(artemisMessage.toCore().containsProperty(OpenWireConstants.AMQ_MSG_MESSAGE_ID));
 
       MessageReference messageReference = new MessageReferenceImpl(artemisMessage, Mockito.mock(Queue.class));
       AMQConsumer amqConsumer = Mockito.mock(AMQConsumer.class);
       Mockito.when(amqConsumer.getOpenwireDestination()).thenReturn(destination);
-      MessageDispatch classicMessageDispatch = OpenWireMessageConverter.createMessageDispatch(messageReference, (ICoreMessage) artemisMessage, openWireFormat, amqConsumer, nodeUUID, 0);
+      MessageDispatch classicMessageDispatch = OpenWireMessageConverter.createMessageDispatch(messageReference, artemisMessage, openWireFormat, amqConsumer, nodeUUID, 0);
       assertEquals(MESSAGE_ID, classicMessageDispatch.getMessage().getMessageId().toString());
    }
 

@@ -93,16 +93,54 @@ public final class OpenWireMessageConverter {
 
    }
 
-   public static org.apache.activemq.artemis.api.core.Message inbound(final Message messageSend,
-                                                                      final WireFormat marshaller,
-                                                                      final CoreMessageObjectPools coreMessageObjectPools) throws Exception {
+   public static OpenWireMessage inbound(final Message messageSend,
+                                         final WireFormat marshaller,
+                                         final CoreMessageObjectPools coreMessageObjectPools) throws Exception {
       return inbound(messageSend, marshaller, coreMessageObjectPools, Integer.MAX_VALUE);
    }
 
-   public static org.apache.activemq.artemis.api.core.Message inbound(final Message messageSend,
-                                                                      final WireFormat marshaller,
-                                                                      final CoreMessageObjectPools coreMessageObjectPools,
-                                                                      final int maxInflatedMessageDataSize) throws Exception {
+   /**
+    * Wraps the message without converting it.
+    * <p>
+    * The body of a compressed message is verified here, so the sender gets the exception if the body is broken or larger
+    * than the limit once it is inflated.
+    */
+   public static OpenWireMessage inbound(final Message messageSend,
+                                         final WireFormat marshaller,
+                                         final CoreMessageObjectPools coreMessageObjectPools,
+                                         final int maxInflatedMessageDataSize) throws Exception {
+      final ActiveMQMessage message = (ActiveMQMessage) messageSend;
+
+      // this also rejects the types which are not supported
+      toCoreType(message.getDataStructureType());
+
+      if (message.isCompressed()) {
+         convertToCore(message, marshaller, coreMessageObjectPools, maxInflatedMessageDataSize, false);
+      }
+
+      final OpenWireMessage openWireMessage = new OpenWireMessage(message, marshaller, coreMessageObjectPools);
+
+      final Object scheduledDelay = message.getProperty(ScheduledMessage.AMQ_SCHEDULED_DELAY);
+      if (scheduledDelay instanceof Long scheduledDelayMillis) {
+         openWireMessage.setScheduledDeliveryTime(System.currentTimeMillis() + scheduledDelayMillis);
+         // we don't need it anymore
+         openWireMessage.removeProperty(ScheduledMessage.AMQ_SCHEDULED_DELAY);
+      }
+
+      return openWireMessage;
+   }
+
+   /**
+    * Converts the message to a core message.
+    *
+    * @param keepOpenWireHeaders {@code true} to store the OpenWire specific headers as properties. This is only needed if
+    *                            the core message is going to replace the original message.
+    */
+   public static ICoreMessage convertToCore(final Message messageSend,
+                                            final WireFormat marshaller,
+                                            final CoreMessageObjectPools coreMessageObjectPools,
+                                            final int maxInflatedMessageDataSize,
+                                            final boolean keepOpenWireHeaders) throws Exception {
 
       final CoreMessage coreMessage = new CoreMessage(-1, messageSend.getSize(), coreMessageObjectPools);
 
@@ -129,7 +167,7 @@ public final class OpenWireMessageConverter {
          }
       } else {
          final boolean messageCompressed = messageSend.isCompressed();
-         if (messageCompressed) {
+         if (messageCompressed && keepOpenWireHeaders) {
             coreMessage.putBooleanProperty(OpenWireConstants.AMQ_MSG_COMPRESSED, true);
          }
 
@@ -154,26 +192,13 @@ public final class OpenWireMessageConverter {
                break;
          }
       }
-      //amq specific
-      coreMessage.putLongProperty(OpenWireConstants.AMQ_MSG_ARRIVAL, messageSend.getArrival());
-      coreMessage.putLongProperty(OpenWireConstants.AMQ_MSG_BROKER_IN_TIME, messageSend.getBrokerInTime());
-      final BrokerId[] brokers = messageSend.getBrokerPath();
-      if (brokers != null) {
-         putMsgBrokerPath(brokers, coreMessage);
-      }
-      final BrokerId[] cluster = messageSend.getCluster();
-      if (cluster != null) {
-         putMsgCluster(cluster, coreMessage);
+      if (keepOpenWireHeaders) {
+         putOpenWireHeaders(messageSend, marshaller, coreMessage);
       }
 
-      coreMessage.putIntProperty(OpenWireConstants.AMQ_MSG_COMMAND_ID, messageSend.getCommandId());
       final String corrId = messageSend.getCorrelationId();
       if (corrId != null) {
          coreMessage.setCorrelationID(corrId);
-      }
-      final DataStructure ds = messageSend.getDataStructure();
-      if (ds != null) {
-         putMsgDataStructure(ds, marshaller, coreMessage);
       }
       final String groupId = messageSend.getGroupID();
       if (groupId != null) {
@@ -181,17 +206,7 @@ public final class OpenWireMessageConverter {
       }
       coreMessage.setGroupSequence(messageSend.getGroupSequence());
 
-      final MessageId messageId = messageSend.getMessageId();
-      if (messageId != null) {
-         coreMessage.putStringProperty(OpenWireConstants.AMQ_MSG_MESSAGE_ID, SimpleString.of(messageId.toString()));
-      }
-
       coreMessage.setUserID(UUIDGenerator.getInstance().generateUUID());
-
-      final ProducerId producerId = messageSend.getProducerId();
-      if (producerId != null) {
-         coreMessage.putStringProperty(OpenWireConstants.AMQ_MSG_PRODUCER_ID, SimpleString.of(producerId.toString()));
-      }
 
       putMsgProperties(messageSend, coreMessage);
 
@@ -211,6 +226,46 @@ public final class OpenWireMessageConverter {
          }
       }
 
+      final Object scheduledDelay = messageSend.getProperties().get(ScheduledMessage.AMQ_SCHEDULED_DELAY);
+      if (scheduledDelay instanceof Long scheduledDelayMillis) {
+         coreMessage.putLongProperty(org.apache.activemq.artemis.api.core.Message.HDR_SCHEDULED_DELIVERY_TIME, System.currentTimeMillis() + scheduledDelayMillis);
+         // this property may have already been copied, but we don't need it anymore
+         coreMessage.removeProperty(ScheduledMessage.AMQ_SCHEDULED_DELAY);
+      }
+
+      return coreMessage;
+   }
+
+   private static void putOpenWireHeaders(final Message messageSend,
+                                          final WireFormat marshaller,
+                                          final CoreMessage coreMessage) throws IOException {
+      coreMessage.putLongProperty(OpenWireConstants.AMQ_MSG_ARRIVAL, messageSend.getArrival());
+      coreMessage.putLongProperty(OpenWireConstants.AMQ_MSG_BROKER_IN_TIME, messageSend.getBrokerInTime());
+      final BrokerId[] brokers = messageSend.getBrokerPath();
+      if (brokers != null) {
+         putMsgBrokerPath(brokers, coreMessage);
+      }
+      final BrokerId[] cluster = messageSend.getCluster();
+      if (cluster != null) {
+         putMsgCluster(cluster, coreMessage);
+      }
+
+      coreMessage.putIntProperty(OpenWireConstants.AMQ_MSG_COMMAND_ID, messageSend.getCommandId());
+      final DataStructure ds = messageSend.getDataStructure();
+      if (ds != null) {
+         putMsgDataStructure(ds, marshaller, coreMessage);
+      }
+
+      final MessageId messageId = messageSend.getMessageId();
+      if (messageId != null) {
+         coreMessage.putStringProperty(OpenWireConstants.AMQ_MSG_MESSAGE_ID, SimpleString.of(messageId.toString()));
+      }
+
+      final ProducerId producerId = messageSend.getProducerId();
+      if (producerId != null) {
+         coreMessage.putStringProperty(OpenWireConstants.AMQ_MSG_PRODUCER_ID, SimpleString.of(producerId.toString()));
+      }
+
       final String userId = messageSend.getUserID();
       if (userId != null) {
          coreMessage.putStringProperty(OpenWireConstants.AMQ_MSG_USER_ID, SimpleString.of(userId));
@@ -221,15 +276,6 @@ public final class OpenWireMessageConverter {
       if (origDest != null) {
          coreMessage.putStringProperty(OpenWireConstants.AMQ_MSG_ORIG_DESTINATION, origDest.getQualifiedName());
       }
-
-      final Object scheduledDelay = messageSend.getProperties().get(ScheduledMessage.AMQ_SCHEDULED_DELAY);
-      if (scheduledDelay instanceof Long scheduledDelayMillis) {
-         coreMessage.putLongProperty(org.apache.activemq.artemis.api.core.Message.HDR_SCHEDULED_DELIVERY_TIME, System.currentTimeMillis() + scheduledDelayMillis);
-         // this property may have already been copied, but we don't need it anymore
-         coreMessage.removeProperty(ScheduledMessage.AMQ_SCHEDULED_DELAY);
-      }
-
-      return coreMessage;
    }
 
    private static void writeTextType(final ByteSequence contents,
@@ -523,12 +569,17 @@ public final class OpenWireMessageConverter {
    }
 
    public static MessageDispatch createMessageDispatch(MessageReference reference,
-                                                       ICoreMessage message,
+                                                       org.apache.activemq.artemis.api.core.Message message,
                                                        WireFormat marshaller,
                                                        AMQConsumer consumer,
                                                        UUID serverNodeUUID,
                                                        long consumerDeliverySequenceId) throws IOException {
-      ActiveMQMessage amqMessage = toAMQMessage(reference, message, marshaller, consumer, serverNodeUUID);
+      final ActiveMQMessage amqMessage;
+      if (message instanceof OpenWireMessage openWireMessage) {
+         amqMessage = toAMQMessage(reference, openWireMessage, consumer);
+      } else {
+         amqMessage = toAMQMessage(reference, message.toCore(), marshaller, consumer, serverNodeUUID);
+      }
 
       amqMessage.getMessageId().setBrokerSequenceId(consumerDeliverySequenceId);
       MessageDispatch md = new MessageDispatch();
@@ -549,6 +600,24 @@ public final class OpenWireMessageConverter {
          OutputStream os = bytesOut;
          this.dataOut = new DataOutputStream(os);
       }
+   }
+
+   /**
+    * The original message could be going to many consumers, so each one gets its own copy of the headers. The body and the
+    * encoded properties are shared.
+    */
+   private static ActiveMQMessage toAMQMessage(MessageReference reference, OpenWireMessage openWireMessage, AMQConsumer consumer) {
+      final ActiveMQMessage original = openWireMessage.getAMQMessage();
+      final ActiveMQMessage amqMsg = (ActiveMQMessage) original.copy();
+      // these are not copied
+      amqMsg.setDroppable(original.isDroppable());
+      amqMsg.setCluster(original.getCluster());
+      // these only make sense between the producer and the broker
+      amqMsg.setTransactionId(null);
+      amqMsg.setResponseRequired(false);
+      amqMsg.setDestination(OpenWireUtil.toAMQAddress(openWireMessage, consumer.getOpenwireDestination()));
+      amqMsg.setRedeliveryCounter(reference.getDeliveryCount() - 1);
+      return amqMsg;
    }
 
    private static ActiveMQMessage toAMQMessage(MessageReference reference,
