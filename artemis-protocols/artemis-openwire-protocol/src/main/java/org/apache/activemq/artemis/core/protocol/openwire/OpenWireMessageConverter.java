@@ -17,7 +17,6 @@
 package org.apache.activemq.artemis.core.protocol.openwire;
 
 import javax.jms.JMSException;
-import javax.jms.Queue;
 import javax.jms.TemporaryQueue;
 import javax.jms.TemporaryTopic;
 import javax.jms.Topic;
@@ -33,6 +32,8 @@ import java.nio.ByteBuffer;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -41,6 +42,7 @@ import java.util.zip.DeflaterOutputStream;
 import java.util.zip.Inflater;
 import org.apache.activemq.ScheduledMessage;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
+import org.apache.activemq.artemis.api.core.ActiveMQBuffers;
 import org.apache.activemq.artemis.api.core.ActiveMQPropertyConversionException;
 import org.apache.activemq.artemis.api.core.ICoreMessage;
 import org.apache.activemq.artemis.api.core.SimpleString;
@@ -71,6 +73,8 @@ import org.apache.activemq.command.Message;
 import org.apache.activemq.command.MessageDispatch;
 import org.apache.activemq.command.MessageId;
 import org.apache.activemq.command.ProducerId;
+import org.apache.activemq.openwire.BooleanStream;
+import org.apache.activemq.openwire.OpenWireFormat;
 import org.apache.activemq.util.ByteArrayInputStream;
 import org.apache.activemq.util.ByteSequence;
 import org.apache.activemq.util.ByteSequenceData;
@@ -80,6 +84,9 @@ import org.fusesource.hawtbuf.UTF8Buffer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufOutputStream;
+import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 
 import static org.apache.activemq.artemis.api.core.Message.HDR_INGRESS_TIMESTAMP;
@@ -88,6 +95,8 @@ import static org.apache.activemq.command.ActiveMQDestination.QUEUE_TYPE;
 public final class OpenWireMessageConverter {
 
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
+
+   private static final OpenWireFormat STORE_FORMAT = createStoreFormat();
 
    public OpenWireMessageConverter() {
 
@@ -102,8 +111,8 @@ public final class OpenWireMessageConverter {
    /**
     * Wraps the message without converting it.
     * <p>
-    * The body of a compressed message is verified here, so the sender gets the exception if the body is broken or larger
-    * than the limit once it is inflated.
+    * The properties and the body are verified here. The sender has to get the exception if they are broken, or if the body
+    * is larger than the limit once it is inflated, as it would be too late to find out when the message is delivered.
     */
    public static OpenWireMessage inbound(final Message messageSend,
                                          final WireFormat marshaller,
@@ -111,23 +120,153 @@ public final class OpenWireMessageConverter {
                                          final int maxInflatedMessageDataSize) throws Exception {
       final ActiveMQMessage message = (ActiveMQMessage) messageSend;
 
-      // this also rejects the types which are not supported
-      toCoreType(message.getDataStructureType());
+      // the messages created by the broker itself are not encoded yet
+      message.beforeMarshall(marshaller);
 
-      if (message.isCompressed()) {
-         convertToCore(message, marshaller, coreMessageObjectPools, maxInflatedMessageDataSize, false);
+      verifyBody(message, maxInflatedMessageDataSize);
+
+      final ByteSequence marshalledProperties = message.getMarshalledProperties();
+      final Map<String, Object> properties = decodeProperties(marshalledProperties);
+      // from here on only the encoded properties are used, the message must not keep its own decoded version
+      message.clearProperties();
+      message.setMarshalledProperties(marshalledProperties);
+
+      final OpenWireMessage openWireMessage = new OpenWireMessage(message, coreMessageObjectPools);
+      final boolean changed = takeBrokerProperties(properties, openWireMessage);
+      if (changed) {
+         openWireMessage.setClientProperties(properties);
       }
-
-      final OpenWireMessage openWireMessage = new OpenWireMessage(message, marshaller, coreMessageObjectPools);
-
-      final Object scheduledDelay = message.getProperty(ScheduledMessage.AMQ_SCHEDULED_DELAY);
-      if (scheduledDelay instanceof Long scheduledDelayMillis) {
-         openWireMessage.setScheduledDeliveryTime(System.currentTimeMillis() + scheduledDelayMillis);
-         // we don't need it anymore
-         openWireMessage.removeProperty(ScheduledMessage.AMQ_SCHEDULED_DELAY);
-      }
-
       return openWireMessage;
+   }
+
+   /**
+    * Moves the properties which are instructions for the broker from the properties of the client to the broker properties.
+    *
+    * @return {@code true} if there were any
+    */
+   private static boolean takeBrokerProperties(final Map<String, Object> properties, final OpenWireMessage message) {
+      boolean changed = false;
+      for (Iterator<Entry<String, Object>> iterator = properties.entrySet().iterator(); iterator.hasNext(); ) {
+         final Entry<String, Object> entry = iterator.next();
+         if (entry.getKey().startsWith("_")) {
+            final SimpleString key = SimpleString.of(entry.getKey());
+            if (OpenWireMessage.isBrokerProperty(key)) {
+               putProperty(message.getBrokerProperties(), key, entry.getValue());
+               iterator.remove();
+               changed = true;
+            }
+         } else if (entry.getValue() instanceof Long delay && ScheduledMessage.AMQ_SCHEDULED_DELAY.equals(entry.getKey())) {
+            message.setScheduledDeliveryTime(System.currentTimeMillis() + delay);
+            iterator.remove();
+            changed = true;
+         }
+      }
+      if (changed && message.getGroupID() == null) {
+         message.setGroupID(message.getBrokerProperties().getSimpleStringProperty(org.apache.activemq.artemis.api.core.Message.HDR_GROUP_ID));
+      }
+      return changed;
+   }
+
+   private static void verifyBody(final Message message, final int maxInflatedMessageDataSize) throws IOException {
+      final byte coreType = toCoreType(message.getDataStructureType());
+      final ByteSequence contents = message.getContent();
+      if (contents == null) {
+         return;
+      }
+      final boolean hasToBeDecoded = switch (coreType) {
+         case org.apache.activemq.artemis.api.core.Message.MAP_TYPE, org.apache.activemq.artemis.api.core.Message.STREAM_TYPE -> true;
+         case org.apache.activemq.artemis.api.core.Message.TEXT_TYPE -> message.isCompressed() || !isPlainText(contents);
+         default -> message.isCompressed();
+      };
+      if (hasToBeDecoded) {
+         // decoding can move the offset of the sequence, and the message is still needed
+         final ByteSequence copy = new ByteSequence(contents.getData(), contents.getOffset(), contents.getLength());
+         writeBody(coreType, copy, message.isCompressed(), ActiveMQBuffers.dynamicBuffer(contents.getLength()), maxInflatedMessageDataSize);
+      }
+   }
+
+   /**
+    * {@return {@code true} if the text only has ASCII characters and the right length, so there is no need to decode it to
+    * know that it is valid}
+    */
+   private static boolean isPlainText(final ByteSequence contents) {
+      final byte[] data = contents.getData();
+      final int offset = contents.getOffset();
+      final int length = contents.getLength();
+      if (length < Integer.BYTES || ByteUtil.bytesToInt(Arrays.copyOfRange(data, offset, offset + Integer.BYTES)) != length - Integer.BYTES) {
+         return false;
+      }
+      for (int i = offset + Integer.BYTES, end = offset + length; i < end; i++) {
+         if (data[i] < 0) {
+            return false;
+         }
+      }
+      return true;
+   }
+
+   /**
+    * {@return the decoded properties, the map can be modified}
+    */
+   static Map<String, Object> decodeProperties(final ByteSequence marshalledProperties) throws IOException {
+      if (marshalledProperties == null) {
+         return new HashMap<>();
+      }
+      final Map<String, Object> properties = MarshallingSupport.unmarshalPrimitiveMap(new DataInputStream(new ByteArrayInputStream(marshalledProperties)));
+      return properties == null ? new HashMap<>() : properties;
+   }
+
+   static ByteSequence encodeProperties(final Map<String, Object> properties) throws IOException {
+      if (properties.isEmpty()) {
+         return null;
+      }
+      final org.apache.activemq.util.ByteArrayOutputStream out = new org.apache.activemq.util.ByteArrayOutputStream();
+      MarshallingSupport.marshalPrimitiveMap(properties, new DataOutputStream(out));
+      return out.toByteSequence();
+   }
+
+   static TypedProperties toTypedProperties(final Map<String, Object> properties) {
+      final TypedProperties typedProperties = new TypedProperties();
+      properties.forEach((key, value) -> putProperty(typedProperties, SimpleString.of(key), value));
+      return typedProperties;
+   }
+
+   private static void putProperty(final TypedProperties properties, final SimpleString key, final Object value) {
+      try {
+         TypedProperties.setObjectProperty(key, value instanceof UTF8Buffer ? value.toString() : value, properties);
+      } catch (ActiveMQPropertyConversionException e) {
+         // the nested types are not supported
+         properties.putSimpleStringProperty(key, SimpleString.of(value.toString()));
+      }
+   }
+
+   /**
+    * Encodes the message the way it is stored. The wire format is shared by all the threads, so only the methods which don't
+    * lock it and don't change it are used.
+    */
+   static byte[] encodeForStorage(final ActiveMQMessage message) throws IOException {
+      final BooleanStream booleans = new BooleanStream();
+      final int size = STORE_FORMAT.tightMarshal1(message, booleans);
+      final byte[] encoded = new byte[size];
+      final ByteBuf buffer = Unpooled.wrappedBuffer(encoded).writerIndex(0);
+      STORE_FORMAT.tightMarshal2(message, new ByteBufOutputStream(buffer), booleans);
+      if (buffer.writerIndex() != size) {
+         throw new IOException("Encoded " + buffer.writerIndex() + " bytes instead of " + size);
+      }
+      return encoded;
+   }
+
+   static ActiveMQMessage decodeFromStorage(final DataInput input) throws IOException {
+      return (ActiveMQMessage) STORE_FORMAT.unmarshal(input);
+   }
+
+   private static OpenWireFormat createStoreFormat() {
+      // This must not change, otherwise the stored messages could not be loaded any more
+      final OpenWireFormat format = new OpenWireFormat(12);
+      format.setTightEncodingEnabled(true);
+      format.setCacheEnabled(false);
+      format.setSizePrefixDisabled(true);
+      format.setMaxFrameSizeEnabled(false);
+      return format;
    }
 
    /**
@@ -171,26 +310,7 @@ public final class OpenWireMessageConverter {
             coreMessage.putBooleanProperty(OpenWireConstants.AMQ_MSG_COMPRESSED, true);
          }
 
-         switch (coreType) {
-            case org.apache.activemq.artemis.api.core.Message.TEXT_TYPE:
-               writeTextType(contents, messageCompressed, body, maxInflatedMessageDataSize);
-               break;
-            case org.apache.activemq.artemis.api.core.Message.MAP_TYPE:
-               writeMapType(contents, messageCompressed, body, maxInflatedMessageDataSize);
-               break;
-            case org.apache.activemq.artemis.api.core.Message.OBJECT_TYPE:
-               writeObjectType(contents, messageCompressed, body, maxInflatedMessageDataSize);
-               break;
-            case org.apache.activemq.artemis.api.core.Message.STREAM_TYPE:
-               writeStreamType(contents, messageCompressed, body, maxInflatedMessageDataSize);
-               break;
-            case org.apache.activemq.artemis.api.core.Message.BYTES_TYPE:
-               writeBytesType(contents, messageCompressed, body, maxInflatedMessageDataSize);
-               break;
-            default:
-               writeDefaultType(contents, messageCompressed, body, maxInflatedMessageDataSize);
-               break;
-         }
+         writeBody(coreType, contents, messageCompressed, body, maxInflatedMessageDataSize);
       }
       if (keepOpenWireHeaders) {
          putOpenWireHeaders(messageSend, marshaller, coreMessage);
@@ -212,18 +332,7 @@ public final class OpenWireMessageConverter {
 
       final ActiveMQDestination replyTo = messageSend.getReplyTo();
       if (replyTo != null) {
-         if (replyTo instanceof TemporaryQueue temporaryQueue) {
-            MessageUtil.setJMSReplyTo(coreMessage, org.apache.activemq.artemis.jms.client.ActiveMQDestination.TEMP_QUEUE_QUALIFED_PREFIX + (temporaryQueue.getQueueName()));
-         } else if (replyTo instanceof TemporaryTopic temporaryTopic) {
-            MessageUtil.setJMSReplyTo(coreMessage, org.apache.activemq.artemis.jms.client.ActiveMQDestination.TEMP_TOPIC_QUALIFED_PREFIX + (temporaryTopic.getTopicName()));
-         } else if (replyTo instanceof Queue queue) {
-            MessageUtil.setJMSReplyTo(coreMessage, org.apache.activemq.artemis.jms.client.ActiveMQDestination.QUEUE_QUALIFIED_PREFIX + (queue.getQueueName()));
-         } else if (replyTo instanceof Topic topic) {
-            MessageUtil.setJMSReplyTo(coreMessage, org.apache.activemq.artemis.jms.client.ActiveMQDestination.TOPIC_QUALIFIED_PREFIX + (topic.getTopicName()));
-         } else {
-            // it should not happen
-            MessageUtil.setJMSReplyTo(coreMessage, org.apache.activemq.artemis.jms.client.ActiveMQDestination.QUEUE_QUALIFIED_PREFIX + (((Queue) replyTo).getQueueName()));
-         }
+         MessageUtil.setJMSReplyTo(coreMessage, toCoreReplyTo(replyTo));
       }
 
       final Object scheduledDelay = messageSend.getProperties().get(ScheduledMessage.AMQ_SCHEDULED_DELAY);
@@ -234,6 +343,47 @@ public final class OpenWireMessageConverter {
       }
 
       return coreMessage;
+   }
+
+   static SimpleString toCoreReplyTo(final ActiveMQDestination replyTo) {
+      final String prefix;
+      if (replyTo instanceof TemporaryQueue) {
+         prefix = org.apache.activemq.artemis.jms.client.ActiveMQDestination.TEMP_QUEUE_QUALIFED_PREFIX;
+      } else if (replyTo instanceof TemporaryTopic) {
+         prefix = org.apache.activemq.artemis.jms.client.ActiveMQDestination.TEMP_TOPIC_QUALIFED_PREFIX;
+      } else if (replyTo instanceof Topic) {
+         prefix = org.apache.activemq.artemis.jms.client.ActiveMQDestination.TOPIC_QUALIFIED_PREFIX;
+      } else {
+         prefix = org.apache.activemq.artemis.jms.client.ActiveMQDestination.QUEUE_QUALIFIED_PREFIX;
+      }
+      return SimpleString.of(prefix + replyTo.getPhysicalName());
+   }
+
+   private static void writeBody(final byte coreType,
+                                 final ByteSequence contents,
+                                 final boolean messageCompressed,
+                                 final ActiveMQBuffer body,
+                                 final int maxInflatedMessageDataSize) throws IOException {
+      switch (coreType) {
+         case org.apache.activemq.artemis.api.core.Message.TEXT_TYPE:
+            writeTextType(contents, messageCompressed, body, maxInflatedMessageDataSize);
+            break;
+         case org.apache.activemq.artemis.api.core.Message.MAP_TYPE:
+            writeMapType(contents, messageCompressed, body, maxInflatedMessageDataSize);
+            break;
+         case org.apache.activemq.artemis.api.core.Message.OBJECT_TYPE:
+            writeObjectType(contents, messageCompressed, body, maxInflatedMessageDataSize);
+            break;
+         case org.apache.activemq.artemis.api.core.Message.STREAM_TYPE:
+            writeStreamType(contents, messageCompressed, body, maxInflatedMessageDataSize);
+            break;
+         case org.apache.activemq.artemis.api.core.Message.BYTES_TYPE:
+            writeBytesType(contents, messageCompressed, body, maxInflatedMessageDataSize);
+            break;
+         default:
+            writeDefaultType(contents, messageCompressed, body, maxInflatedMessageDataSize);
+            break;
+      }
    }
 
    private static void putOpenWireHeaders(final Message messageSend,
@@ -606,17 +756,27 @@ public final class OpenWireMessageConverter {
     * The original message could be going to many consumers, so each one gets its own copy of the headers. The body and the
     * encoded properties are shared.
     */
-   private static ActiveMQMessage toAMQMessage(MessageReference reference, OpenWireMessage openWireMessage, AMQConsumer consumer) {
-      final ActiveMQMessage original = openWireMessage.getAMQMessage();
-      final ActiveMQMessage amqMsg = (ActiveMQMessage) original.copy();
-      // these are not copied
-      amqMsg.setDroppable(original.isDroppable());
-      amqMsg.setCluster(original.getCluster());
+   private static ActiveMQMessage toAMQMessage(MessageReference reference,
+                                               OpenWireMessage openWireMessage,
+                                               AMQConsumer consumer) throws IOException {
+      final ActiveMQMessage amqMsg = OpenWireMessage.copy(openWireMessage.getAMQMessage());
       // these only make sense between the producer and the broker
       amqMsg.setTransactionId(null);
       amqMsg.setResponseRequired(false);
       amqMsg.setDestination(OpenWireUtil.toAMQAddress(openWireMessage, consumer.getOpenwireDestination()));
       amqMsg.setRedeliveryCounter(reference.getDeliveryCount() - 1);
+
+      // the consumers get to see these, but none of the other broker properties
+      if (openWireMessage.getBrokerProperty(OpenWireConstants.AMQ_MSG_DLQ_DELIVERY_FAILURE_CAUSE_PROPERTY) instanceof SimpleString dlqCause) {
+         setAMQMsgDlqDeliveryFailureCause(amqMsg, dlqCause);
+      }
+      final SimpleString lastValueProperty = openWireMessage.getLastValueProperty();
+      if (lastValueProperty != null) {
+         setAMQMsgHdrLastValueName(amqMsg, lastValueProperty);
+      }
+      if (openWireMessage.getBrokerProperty(HDR_INGRESS_TIMESTAMP) instanceof Long ingressTimestamp) {
+         setAMQMsgHdrIngressTimestamp(amqMsg, ingressTimestamp);
+      }
       return amqMsg;
    }
 

@@ -95,9 +95,6 @@ public class AMQSession implements SessionCallback {
 
    private final OpenWireFormat protocolManagerWireFormat;
 
-   // the encoding used to store messages: the default options don't keep any state between messages
-   private final OpenWireFormat storeWireFormat = new OpenWireFormat();
-
    private final OpenWireProtocolManager protocolManager;
 
    private final CoreMessageObjectPools coreMessageObjectPools;
@@ -396,7 +393,7 @@ public class AMQSession implements SessionCallback {
          // this will be stored as a core large message, which has to carry everything an OpenWire consumer needs
          originalCoreMsg = OpenWireMessageConverter.convertToCore(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize, true);
       } else {
-         originalCoreMsg = OpenWireMessageConverter.inbound(messageSend, storeWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize);
+         originalCoreMsg = OpenWireMessageConverter.inbound(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize);
       }
 
       assert clientId.toString().equals(this.connection.getState().getInfo().getClientId()) : "Session cached clientId must be the same of the connection";
@@ -408,7 +405,7 @@ public class AMQSession implements SessionCallback {
        * message comes from failover connection.  If so we add a DUPLICATE_ID to handle duplicates after a resend.
        */
 
-      if (connection.getContext().isFaultTolerant() && protocolManager.isOpenwireUseDuplicateDetectionOnFailover() && !messageSend.getProperties().containsKey(org.apache.activemq.artemis.api.core.Message.HDR_DUPLICATE_DETECTION_ID.toString()) && !isTemporary(producerInfo)) {
+      if (connection.getContext().isFaultTolerant() && protocolManager.isOpenwireUseDuplicateDetectionOnFailover() && !originalCoreMsg.containsProperty(org.apache.activemq.artemis.api.core.Message.HDR_DUPLICATE_DETECTION_ID) && !isTemporary(producerInfo)) {
          originalCoreMsg.putStringProperty(org.apache.activemq.artemis.api.core.Message.HDR_DUPLICATE_DETECTION_ID, SimpleString.of(messageSend.getMessageId().toString()));
       }
 

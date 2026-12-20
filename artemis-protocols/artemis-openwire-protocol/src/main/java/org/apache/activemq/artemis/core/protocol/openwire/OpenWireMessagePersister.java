@@ -58,12 +58,9 @@ public enum OpenWireMessagePersister implements Persister<Message> {
    public Message decode(ActiveMQBuffer buffer, Message ignored, CoreMessageObjectPools pools) {
       long id = buffer.readLong();
       SimpleString address = buffer.readNullableSimpleString();
-      OpenWireMessage record = new OpenWireMessage();
-      record.reloadPersistence(buffer, pools);
+      OpenWireMessage record = OpenWireMessage.load(buffer, pools);
       record.setMessageID(id);
-      if (address != null && !address.toString().equals(record.getAddress())) {
-         record.setAddress(address);
-      }
+      record.setAddress(address);
       return record;
    }
 }
