@@ -16,19 +16,30 @@
  */
 package org.apache.activemq.artemis.tests.unit.core.remoting.impl.invm;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import org.apache.activemq.artemis.api.core.ActiveMQException;
 import org.apache.activemq.artemis.api.core.TransportConfiguration;
 import org.apache.activemq.artemis.core.remoting.impl.invm.InVMConnection;
 import org.apache.activemq.artemis.core.remoting.impl.invm.InVMConnectorFactory;
 import org.apache.activemq.artemis.core.remoting.impl.invm.TransportConstants;
+import org.apache.activemq.artemis.core.server.ActiveMQComponent;
+import org.apache.activemq.artemis.spi.core.protocol.ProtocolManager;
+import org.apache.activemq.artemis.spi.core.remoting.BaseConnectionLifeCycleListener;
+import org.apache.activemq.artemis.spi.core.remoting.Connection;
+import org.apache.activemq.artemis.tests.util.ActiveMQTestBase;
+import org.apache.activemq.artemis.utils.Wait;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
-public class InVMConnectionTest {
+public class InVMConnectionTest extends ActiveMQTestBase {
 
    @Test
    public void testIsTargetNode() throws Exception {
@@ -54,5 +65,65 @@ public class InVMConnectionTest {
       assertTrue(conn.isSameTarget(tf0, tf1));
       assertTrue(conn.isSameTarget(tf2, tf0));
       assertFalse(conn.isSameTarget(tf2, tf1));
+   }
+
+   @Test
+   public void testConcurrentCloseWaitsForConnectionDestroyed() throws Exception {
+      BlockingLifeCycleListener listener = new BlockingLifeCycleListener();
+      InVMConnection connection = new InVMConnection(0, null, listener, null);
+      AtomicInteger destroyedSeenBySecond = new AtomicInteger(-1);
+
+      Thread first = new Thread(connection::close);
+      Thread second = new Thread(() -> {
+         connection.close();
+         destroyedSeenBySecond.set(listener.destroyed.get());
+      });
+      runAfter(listener.release::countDown);
+
+      first.start();
+      assertTrue(listener.entered.await(10, TimeUnit.SECONDS));
+
+      // the second close either waits for the first one, or wrongly returns while the first one is still in progress
+      second.start();
+      Wait.assertTrue(() -> second.getState() == Thread.State.BLOCKED || second.getState() == Thread.State.TERMINATED, 10_000);
+
+      listener.release.countDown();
+      first.join(10_000);
+      second.join(10_000);
+
+      assertEquals(1, destroyedSeenBySecond.get(), "close() returned before connectionDestroyed completed");
+      assertEquals(1, listener.destroyed.get());
+   }
+
+   private static final class BlockingLifeCycleListener implements BaseConnectionLifeCycleListener<ProtocolManager> {
+
+      private final CountDownLatch entered = new CountDownLatch(1);
+
+      private final CountDownLatch release = new CountDownLatch(1);
+
+      private final AtomicInteger destroyed = new AtomicInteger();
+
+      @Override
+      public void connectionCreated(ActiveMQComponent component, Connection connection, ProtocolManager protocol) {
+      }
+
+      @Override
+      public void connectionDestroyed(Object connectionID, boolean failed) {
+         entered.countDown();
+         try {
+            release.await(30, TimeUnit.SECONDS);
+         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+         }
+         destroyed.incrementAndGet();
+      }
+
+      @Override
+      public void connectionException(Object connectionID, ActiveMQException me) {
+      }
+
+      @Override
+      public void connectionReadyForWrites(Object connectionID, boolean ready) {
+      }
    }
 }
