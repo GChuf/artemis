@@ -1286,6 +1286,17 @@ public class PagingStoreImpl implements PagingStore {
       }
    }
 
+   /**
+    * checkReleasedMemory only wakes up the executor if something is waiting. If the memory was released while a task was
+    * being added, it could have looked too early, so the executor is woken up here instead. This is only needed where the
+    * size is not checked again after adding the task.
+    */
+   private void wakeUpIfReleased() {
+      if (!blockedViaManagement && !pagingManager.isGlobalFull() && !full) {
+         executor.execute(this::memoryReleased);
+      }
+   }
+
    @Override
    public boolean checkMemory(boolean runOnFailure, Runnable runWhenAvailableParameter, Runnable runWhenBlocking, Consumer<AtomicRunnable> blockedCallback) {
       AtomicRunnable runWhenAvailable = AtomicRunnable.checkAtomic(runWhenAvailableParameter);
@@ -1293,6 +1304,7 @@ public class PagingStoreImpl implements PagingStore {
       if (blockedViaManagement) {
          if (runWhenAvailable != null) {
             addToBlockList(runWhenAvailable, blockedCallback);
+            wakeUpIfReleased();
          }
          return false;
       }
@@ -1334,6 +1346,7 @@ public class PagingStoreImpl implements PagingStore {
                if (runOnFailure && runWhenAvailable != null) {
                   addToBlockList(runWhenAvailable, blockedCallback);
                   pagingManager.addBlockedStore(this);
+                  wakeUpIfReleased();
                }
                return false;
             }
@@ -1405,7 +1418,11 @@ public class PagingStoreImpl implements PagingStore {
    @Override
    public boolean checkReleasedMemory() {
       if (!blockedViaManagement && !pagingManager.isGlobalFull() && !full) {
-         executor.execute(this::memoryReleased);
+         // This is called for every change of the size, so the executor is only woken up if something is waiting.
+         // A task added after this check is not missed: checkMemory looks at the size again after adding it.
+         if (!onMemoryFreedRunnables.isEmpty()) {
+            executor.execute(this::memoryReleased);
+         }
          if (blocking) {
             ActiveMQServerLogger.LOGGER.unblockingMessageProduction(address, getPageInfo());
             blocking = false;

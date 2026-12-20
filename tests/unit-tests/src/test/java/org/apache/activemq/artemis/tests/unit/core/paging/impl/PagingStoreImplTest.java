@@ -27,6 +27,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffers;
@@ -78,6 +79,7 @@ import org.apache.activemq.artemis.utils.Wait;
 import org.apache.activemq.artemis.utils.actors.ArtemisExecutor;
 import org.apache.activemq.artemis.utils.actors.OrderedExecutorFactory;
 import org.apache.activemq.artemis.utils.collections.LinkedList;
+import org.apache.activemq.artemis.utils.runnables.AtomicRunnable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -1091,6 +1093,57 @@ public class PagingStoreImplTest extends ActiveMQTestBase {
          assertTrue(Wait.waitFor(() -> 4 == calls.get(), 1000, 50), "change");
 
 
+      } finally {
+         store.stop();
+      }
+   }
+
+   @Test
+   public void testMemoryReleasedOnlyScheduledForBlockedProducers() throws Exception {
+      SequentialFileFactory factory = new FakeSequentialFileFactory();
+
+      PagingStoreFactory storeFactory = new FakeStoreFactory(factory);
+
+      AtomicInteger scheduled = new AtomicInteger();
+      ArtemisExecutor countingExecutor = task -> {
+         scheduled.incrementAndGet();
+         task.run();
+      };
+      AddressSettings settings = new AddressSettings().setMaxSizeBytes(1000).setAddressFullMessagePolicy(AddressFullMessagePolicy.BLOCK);
+      PagingStoreImpl store = new PagingStoreImpl(PagingStoreImplTest.destinationTestName, scheduledExecutorService, 100,
+                                                  createMockManager(), nullStorageManager, factory, storeFactory,
+                                                  PagingStoreImplTest.destinationTestName, settings, countingExecutor, true);
+
+      store.start();
+      try {
+         store.applySetting(settings);
+
+         // nobody is waiting for memory, so the size changes of every message must not schedule anything
+         int before = scheduled.get();
+         for (int i = 0; i < 10; i++) {
+            store.addSize(100);
+            store.addSize(-100);
+         }
+         assertEquals(before, scheduled.get());
+
+         // a producer blocked on the full address is released once there is memory again
+         AtomicInteger released = new AtomicInteger();
+         store.addSize(1000);
+         assertTrue(store.isFull());
+         store.checkMemory(released::incrementAndGet, null);
+         assertEquals(0, released.get());
+         store.addSize(-1000);
+         assertTrue(Wait.waitFor(() -> released.get() == 1, 1000, 10));
+
+         // the producer can be gone before there is memory again, the store must still stop blocking
+         AtomicReference<AtomicRunnable> blocked = new AtomicReference<>();
+         store.addSize(1000);
+         store.checkMemory(released::incrementAndGet, blocked::set);
+         assertFalse(store.checkReleasedMemory());
+         blocked.get().cancel();
+         store.addSize(-1000);
+         assertTrue(store.checkReleasedMemory());
+         assertEquals(1, released.get());
       } finally {
          store.stop();
       }
