@@ -738,7 +738,7 @@ public final class OpenWireMessageConverter {
    }
 
    private static <T> T getObjectProperty(ICoreMessage message, Class<T> type, SimpleString property) {
-      if (message.getPropertyNames().contains(property)) {
+      if (message.containsProperty(property)) {
          try {
             Object value = message.getObjectProperty(property);
             if (type == String.class && value != null) {
