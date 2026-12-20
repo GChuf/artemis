@@ -55,6 +55,7 @@ public class OpenWireMessage extends RefCountMessage implements Message {
    private long messageID;
    private boolean paged;
    private volatile Object owner;
+   private volatile int encodeSize = -1;
 
    public OpenWireMessage(ActiveMQMessage message, WireFormat wireFormat, CoreMessageObjectPools coreMessageObjectPools) {
       this.message = message;
@@ -698,7 +699,30 @@ public class OpenWireMessage extends RefCountMessage implements Message {
 
    @Override
    public int getEncodeSize() {
-      return getBuffer().writerIndex();
+      // The metrics ask for the size many times for each message. It must be cheap, and it must not change, otherwise the
+      // metrics would not add up.
+      int size = this.encodeSize;
+      if (size < 0) {
+         size = calculateEncodeSize(message);
+         this.encodeSize = size;
+      }
+      return size;
+   }
+
+   /**
+    * {@return the size of the message without encoding it, not counting the headers with a small fixed size}
+    */
+   public static int calculateEncodeSize(org.apache.activemq.command.Message message) {
+      return length(message.getContent()) + length(message.getMarshalledProperties()) + length(message.getCorrelationId()) +
+         length(message.getType()) + length(message.getGroupID()) + length(message.getUserID());
+   }
+
+   private static int length(ByteSequence bytes) {
+      return bytes == null ? 0 : bytes.getLength();
+   }
+
+   private static int length(String string) {
+      return string == null ? 0 : string.length();
    }
 
    @Override

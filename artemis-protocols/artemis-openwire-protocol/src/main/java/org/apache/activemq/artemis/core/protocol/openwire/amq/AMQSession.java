@@ -34,6 +34,7 @@ import org.apache.activemq.artemis.core.io.IOCallback;
 import org.apache.activemq.artemis.core.paging.PagingStore;
 import org.apache.activemq.artemis.core.persistence.CoreMessageObjectPools;
 import org.apache.activemq.artemis.core.protocol.openwire.OpenWireConnection;
+import org.apache.activemq.artemis.core.protocol.openwire.OpenWireMessage;
 import org.apache.activemq.artemis.core.protocol.openwire.OpenWireMessageConverter;
 import org.apache.activemq.artemis.core.protocol.openwire.OpenWireProtocolManager;
 import org.apache.activemq.artemis.core.protocol.openwire.util.OpenWireUtil;
@@ -391,7 +392,7 @@ public class AMQSession implements SessionCallback {
 
       final int maxInflatedMessageDataSize = protocolManager.getOpenwireMaxInflatedMessageDataSize();
       final org.apache.activemq.artemis.api.core.Message originalCoreMsg;
-      if (messageSend.getSize() + LARGE_MESSAGE_MARGIN > server.getStorageManager().getMaxRecordSize()) {
+      if (OpenWireMessage.calculateEncodeSize(messageSend) + LARGE_MESSAGE_MARGIN > server.getStorageManager().getMaxRecordSize()) {
          // this will be stored as a core large message, which has to carry everything an OpenWire consumer needs
          originalCoreMsg = OpenWireMessageConverter.convertToCore(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize, true);
       } else {
