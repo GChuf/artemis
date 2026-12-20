@@ -443,7 +443,8 @@ public interface Message {
     * EmbedMessageUtil will contain the definitions for WIRE Version.
     *
     * @param embedWireVersion the wire protocol version to match
-    * @return the persister compatible with the specified wire version
+    * @return the persister compatible with the specified wire version, or {@code null} if the message has to be converted
+    *         with {@link #toCore()} instead of being embedded
     */
    default Persister<Message> getWireCompatiblePersister(int embedWireVersion) {
       return getPersister();

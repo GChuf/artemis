@@ -53,8 +53,13 @@ import org.apache.activemq.util.ByteSequence;
  */
 public class OpenWireMessage extends RefCountMessage implements Message {
 
-   private static final SimpleString BROKER_PREFIX = SimpleString.of("_AMQ");
-   private static final SimpleString HEADER_PREFIX = SimpleString.of("__HDR_");
+   private static final String BROKER_PREFIX = "_AMQ";
+   private static final String HEADER_PREFIX = "__HDR_";
+   private static final String AMQP_PREFIX = Message.PREFIX_AMQP_ANNOTATIONS.toString();
+
+   // the usual size of the headers which are not counted, like the IDs and the destinations, and an upper limit for it
+   private static final int OTHER_HEADERS_SIZE = 128;
+   private static final int MAX_OTHER_HEADERS_SIZE = 1024;
 
    private final ActiveMQMessage message;
    private final CoreMessageObjectPools coreMessageObjectPools;
@@ -112,7 +117,11 @@ public class OpenWireMessage extends RefCountMessage implements Message {
    }
 
    static boolean isBrokerProperty(SimpleString key) {
-      return key.startsWith(BROKER_PREFIX) || key.startsWith(HEADER_PREFIX) || key.equals(MessageUtil.CONNECTION_ID_PROPERTY_NAME);
+      return isBrokerProperty(key.toString());
+   }
+
+   static boolean isBrokerProperty(String key) {
+      return key.startsWith(BROKER_PREFIX) || key.startsWith(HEADER_PREFIX) || key.equals(MessageUtil.CONNECTION_ID_PROPERTY_NAME_STRING) || key.startsWith(AMQP_PREFIX);
    }
 
    /**
@@ -557,11 +566,25 @@ public class OpenWireMessage extends RefCountMessage implements Message {
    }
 
    /**
-    * {@return the size of the message without encoding it, not counting the headers with a small fixed size}
+    * {@return the approximate size of the message, without encoding it}
     */
-   public static int calculateEncodeSize(org.apache.activemq.command.Message message) {
-      return length(message.getContent()) + length(message.getMarshalledProperties()) + length(message.getCorrelationId()) +
-         length(message.getType()) + length(message.getGroupID()) + length(message.getUserID());
+   static int calculateEncodeSize(org.apache.activemq.command.Message message) {
+      return length(message.getContent()) + calculateHeaderSize(message) + OTHER_HEADERS_SIZE;
+   }
+
+   /**
+    * {@return the size this message could have once it is stored, here or on another broker}
+    * <p>
+    * The message is converted when it is sent to another broker, and a core message needs two bytes for each character. The
+    * body can be stored as a large message then, but the headers always have to fit.
+    */
+   public static int calculateMaxStoredSize(org.apache.activemq.command.Message message) {
+      return length(message.getContent()) + 2 * calculateHeaderSize(message) + MAX_OTHER_HEADERS_SIZE;
+   }
+
+   private static int calculateHeaderSize(org.apache.activemq.command.Message message) {
+      return length(message.getMarshalledProperties()) + length(message.getCorrelationId()) + length(message.getType()) +
+         length(message.getGroupID()) + length(message.getUserID());
    }
 
    private static int length(ByteSequence bytes) {
@@ -611,6 +634,15 @@ public class OpenWireMessage extends RefCountMessage implements Message {
    @Override
    public Persister<Message> getPersister() {
       return OpenWireMessagePersister.getInstance();
+   }
+
+   /**
+    * The other broker may not know this type of message yet. A core message carries everything an OpenWire consumer needs,
+    * so it is converted.
+    */
+   @Override
+   public Persister<Message> getWireCompatiblePersister(int embedWireVersion) {
+      return null;
    }
 
    @Override
@@ -672,8 +704,14 @@ public class OpenWireMessage extends RefCountMessage implements Message {
          // the properties are already decoded, so the conversion does not have to do it again
          final ActiveMQMessage withoutProperties = copy(message);
          withoutProperties.clearProperties();
-         final ICoreMessage coreMessage = OpenWireMessageConverter.convertToCore(withoutProperties, null, coreMessageObjectPools, Integer.MAX_VALUE, false);
-         getClientProperties().forEach(coreMessage::putObjectProperty);
+         final ICoreMessage coreMessage = OpenWireMessageConverter.convertToCore(withoutProperties, coreMessageObjectPools);
+         final TypedProperties decoded = this.clientProperties;
+         if (decoded != null) {
+            decoded.forEach(coreMessage::putObjectProperty);
+         } else {
+            // decoded straight into the core message, and not kept: they are rarely needed again
+            OpenWireMessageConverter.putProperties(decodeProperties(), coreMessage);
+         }
          brokerProperties.forEach(coreMessage::putObjectProperty);
          coreMessage.setUserID(getUserID());
          coreMessage.setMessageID(messageID);

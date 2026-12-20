@@ -69,7 +69,8 @@ public class AMQPTunneledCoreMessageWriter implements MessageWriter {
       }
 
       try {
-         final ICoreMessage message = (ICoreMessage) messageReference.getMessage();
+         // messages from protocols other than AMQP are not always core messages
+         final ICoreMessage message = messageReference.getMessage() instanceof ICoreMessage coreMessage ? coreMessage : messageReference.getMessage().toCore();
          final int encodedSize = message.getPersistSize();
          final ByteBuf buffer = Unpooled.buffer(encodedSize + DATA_SECTION_ENCODING_BYTES); // Account for the data section
          final Delivery delivery = serverSender.createDelivery(messageReference, AMQP_TUNNELED_CORE_MESSAGE_FORMAT);

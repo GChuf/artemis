@@ -75,6 +75,7 @@ import org.apache.activemq.command.MessageId;
 import org.apache.activemq.command.ProducerId;
 import org.apache.activemq.openwire.BooleanStream;
 import org.apache.activemq.openwire.OpenWireFormat;
+import org.apache.activemq.openwire.OpenWireFormatFactory;
 import org.apache.activemq.util.ByteArrayInputStream;
 import org.apache.activemq.util.ByteSequence;
 import org.apache.activemq.util.ByteSequenceData;
@@ -97,6 +98,7 @@ public final class OpenWireMessageConverter {
    private static final Logger logger = LoggerFactory.getLogger(MethodHandles.lookup().lookupClass());
 
    private static final OpenWireFormat STORE_FORMAT = createStoreFormat();
+   private static final OpenWireFormat HEADER_FORMAT = createHeaderFormat();
 
    public OpenWireMessageConverter() {
 
@@ -148,13 +150,10 @@ public final class OpenWireMessageConverter {
       boolean changed = false;
       for (Iterator<Entry<String, Object>> iterator = properties.entrySet().iterator(); iterator.hasNext(); ) {
          final Entry<String, Object> entry = iterator.next();
-         if (entry.getKey().startsWith("_")) {
-            final SimpleString key = SimpleString.of(entry.getKey());
-            if (OpenWireMessage.isBrokerProperty(key)) {
-               putProperty(message.getBrokerProperties(), key, entry.getValue());
-               iterator.remove();
-               changed = true;
-            }
+         if (OpenWireMessage.isBrokerProperty(entry.getKey())) {
+            putProperty(message.getBrokerProperties(), SimpleString.of(entry.getKey()), entry.getValue());
+            iterator.remove();
+            changed = true;
          } else if (entry.getValue() instanceof Long delay && ScheduledMessage.AMQ_SCHEDULED_DELAY.equals(entry.getKey())) {
             message.setScheduledDeliveryTime(System.currentTimeMillis() + delay);
             iterator.remove();
@@ -230,6 +229,21 @@ public final class OpenWireMessageConverter {
       return typedProperties;
    }
 
+   /**
+    * Puts decoded OpenWire properties into a core message, converting the values the same way as
+    * {@link #toTypedProperties(Map)}.
+    */
+   static void putProperties(final Map<String, Object> properties, final ICoreMessage coreMessage) {
+      properties.forEach((key, value) -> {
+         try {
+            coreMessage.putObjectProperty(key, value instanceof UTF8Buffer ? value.toString() : value);
+         } catch (ActiveMQPropertyConversionException e) {
+            // the nested types are not supported
+            coreMessage.putStringProperty(key, value.toString());
+         }
+      });
+   }
+
    private static void putProperty(final TypedProperties properties, final SimpleString key, final Object value) {
       try {
          TypedProperties.setObjectProperty(key, value instanceof UTF8Buffer ? value.toString() : value, properties);
@@ -259,6 +273,12 @@ public final class OpenWireMessageConverter {
       return (ActiveMQMessage) STORE_FORMAT.unmarshal(input);
    }
 
+   private static OpenWireFormat createHeaderFormat() {
+      final OpenWireFormatFactory factory = new OpenWireFormatFactory();
+      factory.setCacheEnabled(false);
+      return (OpenWireFormat) factory.createWireFormat();
+   }
+
    private static OpenWireFormat createStoreFormat() {
       // This must not change, otherwise the stored messages could not be loaded any more
       final OpenWireFormat format = new OpenWireFormat(12);
@@ -270,16 +290,21 @@ public final class OpenWireMessageConverter {
    }
 
    /**
-    * Converts the message to a core message.
-    *
-    * @param keepOpenWireHeaders {@code true} to store the OpenWire specific headers as properties. This is only needed if
-    *                            the core message is going to replace the original message.
+    * Converts a message which was already verified. The wire format is only used for the rare messages carrying a data
+    * structure, and it has the same settings as the one used by the consumers to read it.
+    */
+   static ICoreMessage convertToCore(final Message message, final CoreMessageObjectPools coreMessageObjectPools) throws Exception {
+      return convertToCore(message, HEADER_FORMAT, coreMessageObjectPools, Integer.MAX_VALUE);
+   }
+
+   /**
+    * Converts the message to a core message. The OpenWire specific headers are stored as properties, so the original message
+    * can be restored if the core message is delivered to an OpenWire consumer, here or on another broker.
     */
    public static ICoreMessage convertToCore(final Message messageSend,
                                             final WireFormat marshaller,
                                             final CoreMessageObjectPools coreMessageObjectPools,
-                                            final int maxInflatedMessageDataSize,
-                                            final boolean keepOpenWireHeaders) throws Exception {
+                                            final int maxInflatedMessageDataSize) throws Exception {
 
       final CoreMessage coreMessage = new CoreMessage(-1, messageSend.getSize(), coreMessageObjectPools);
 
@@ -306,15 +331,13 @@ public final class OpenWireMessageConverter {
          }
       } else {
          final boolean messageCompressed = messageSend.isCompressed();
-         if (messageCompressed && keepOpenWireHeaders) {
+         if (messageCompressed) {
             coreMessage.putBooleanProperty(OpenWireConstants.AMQ_MSG_COMPRESSED, true);
          }
 
          writeBody(coreType, contents, messageCompressed, body, maxInflatedMessageDataSize);
       }
-      if (keepOpenWireHeaders) {
-         putOpenWireHeaders(messageSend, marshaller, coreMessage);
-      }
+      putOpenWireHeaders(messageSend, marshaller, coreMessage);
 
       final String corrId = messageSend.getCorrelationId();
       if (corrId != null) {

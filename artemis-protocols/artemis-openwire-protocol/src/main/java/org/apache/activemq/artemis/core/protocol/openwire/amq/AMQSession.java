@@ -90,9 +90,6 @@ public class AMQSession implements SessionCallback {
    // The sessionWireformat used by the session
    // this object is meant to be used per thread / session
    // so we make a new one per AMQSession
-   // the part of a stored message which is neither body nor properties
-   private static final int LARGE_MESSAGE_MARGIN = 1024;
-
    private final OpenWireFormat protocolManagerWireFormat;
 
    private final OpenWireProtocolManager protocolManager;
@@ -389,9 +386,9 @@ public class AMQSession implements SessionCallback {
 
       final int maxInflatedMessageDataSize = protocolManager.getOpenwireMaxInflatedMessageDataSize();
       final org.apache.activemq.artemis.api.core.Message originalCoreMsg;
-      if (OpenWireMessage.calculateEncodeSize(messageSend) + LARGE_MESSAGE_MARGIN > server.getStorageManager().getMaxRecordSize()) {
-         // this will be stored as a core large message, which has to carry everything an OpenWire consumer needs
-         originalCoreMsg = OpenWireMessageConverter.convertToCore(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize, true);
+      if (OpenWireMessage.calculateMaxStoredSize(messageSend) > server.getStorageManager().getMaxRecordSize()) {
+         // this will be stored as a core large message, or rejected if the headers are too large
+         originalCoreMsg = OpenWireMessageConverter.convertToCore(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize);
       } else {
          originalCoreMsg = OpenWireMessageConverter.inbound(messageSend, protocolManagerWireFormat, coreMessageObjectPools, maxInflatedMessageDataSize);
       }

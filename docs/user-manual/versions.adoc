@@ -15,6 +15,20 @@ NOTE: Follow the general upgrade procedure outlined in the xref:upgrading.adoc#u
 
 :sectnums!:
 
+== Version 2.59.0
+
+=== Highlights
+
+* Messages from OpenWire clients are now stored and delivered in their original format instead of being converted to Core messages.
+They are only converted when they are consumed by a client using a different protocol.
+
+=== Upgrading from 2.58.0
+
+* Due to https://issues.apache.org/jira/browse/ARTEMIS-1498[ARTEMIS-1498] messages from OpenWire clients are stored in a new format.
++
+Messages stored by a previous version can still be loaded, but previous versions cannot load messages stored in the new format.
+Consume these messages before going back to a previous version.
+
 == Version 2.58.0
 
 https://issues.apache.org/jira/secure/ReleaseNote.jspa?projectId=12315920&version=12357464[Full release notes]

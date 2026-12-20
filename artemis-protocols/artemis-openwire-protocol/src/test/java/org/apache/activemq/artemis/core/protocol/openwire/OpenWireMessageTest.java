@@ -17,9 +17,11 @@
 package org.apache.activemq.artemis.core.protocol.openwire;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.activemq.ActiveMQConnection;
 import org.apache.activemq.ScheduledMessage;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffer;
 import org.apache.activemq.artemis.api.core.ActiveMQBuffers;
@@ -33,13 +35,19 @@ import org.apache.activemq.artemis.core.server.MessageReference;
 import org.apache.activemq.artemis.core.server.Queue;
 import org.apache.activemq.artemis.core.server.impl.MessageReferenceImpl;
 import org.apache.activemq.artemis.reader.MessageUtil;
+import org.apache.activemq.artemis.spi.core.protocol.EmbedMessageUtil;
 import org.apache.activemq.artemis.spi.core.protocol.MessagePersister;
 import org.apache.activemq.artemis.utils.UUIDGenerator;
+import org.apache.activemq.command.ActiveMQBytesMessage;
 import org.apache.activemq.command.ActiveMQDestination;
+import org.apache.activemq.command.ActiveMQMapMessage;
 import org.apache.activemq.command.ActiveMQMessage;
+import org.apache.activemq.command.ActiveMQObjectMessage;
 import org.apache.activemq.command.ActiveMQQueue;
+import org.apache.activemq.command.ActiveMQStreamMessage;
 import org.apache.activemq.command.ActiveMQTextMessage;
 import org.apache.activemq.command.MessageId;
+import org.apache.activemq.command.ProducerId;
 import org.apache.activemq.openwire.OpenWireFormat;
 import org.apache.activemq.util.ByteSequence;
 import org.junit.jupiter.api.Test;
@@ -191,6 +199,22 @@ public class OpenWireMessageTest {
       assertInstanceOf(List.class, received.getProperties().get("nested"));
    }
 
+   /**
+    * A message consumed from a mirrored queue has these properties, and the client could be sending it again
+    */
+   @Test
+   public void testMirrorPropertiesFromClientAreRemoved() throws Exception {
+      final ActiveMQTextMessage sent = createTextMessage("text");
+      sent.setLongProperty("x-opt-amq-mr-id", 5);
+
+      final OpenWireMessage message = receive(sent);
+      message.clearAMQPProperties();
+
+      assertFalse(message.containsProperty("x-opt-amq-mr-id"));
+      assertFalse(message.toCore().containsProperty("x-opt-amq-mr-id"));
+      assertNull(dispatch(message).getProperty("x-opt-amq-mr-id"));
+   }
+
    @Test
    public void testFilters() throws Exception {
       final OpenWireMessage message = receive(createTextMessage("text"));
@@ -246,10 +270,16 @@ public class OpenWireMessageTest {
 
    @Test
    public void testConvertToCore() throws Exception {
-      final OpenWireMessage message = receive(createTextMessage("text"));
+      final ActiveMQTextMessage sent = createTextMessage("text");
+      sent.setProperty("nested", List.of("a", "b"));
+      final OpenWireMessage message = receive(sent);
 
       final ICoreMessage core = message.toCore();
 
+      assertEquals("red", core.getStringProperty("color"));
+      assertEquals(5, core.getIntProperty("number"));
+      // the core properties cannot hold a list
+      assertEquals("[a, b]", core.getStringProperty("nested"));
       assertEquals("text", core.getStringBody());
       assertEquals(99, core.getMessageID());
       assertEquals(ADDRESS, core.getAddressSimpleString());
@@ -257,6 +287,39 @@ public class OpenWireMessageTest {
       assertEquals(message.getReplyTo(), core.getReplyTo());
       assertNotNull(core.getUserID());
       assertEquals(core.getUserID(), message.toCore().getUserID());
+   }
+
+   /**
+    * This is what happens if the message is sent to another broker as a core message, and consumed with OpenWire there
+    */
+   @Test
+   public void testConvertToCoreAndBack() throws Exception {
+      final ActiveMQTextMessage sent = createTextMessage("text");
+      sent.setProducerId(new ProducerId("ID:host-123-456-1:1:1:1"));
+      sent.setDataStructure(new ProducerId("ID:data:1:1:1"));
+
+      final ActiveMQTextMessage received = (ActiveMQTextMessage) dispatch(receive(sent).toCore());
+
+      assertEquals("text", received.getText());
+      assertEquals(sent.getMessageId(), received.getMessageId());
+      assertEquals(sent.getProducerId(), received.getProducerId());
+      assertEquals(sent.getDataStructure(), received.getDataStructure());
+      assertEquals("theType", received.getType());
+      assertEquals("theCorrelation", received.getCorrelationId());
+      assertEquals("red", received.getProperty("color"));
+   }
+
+   @Test
+   public void testSendToAnotherBroker() throws Exception {
+      final OpenWireMessage message = receive(createTextMessage("text"));
+      message.putExtraBytesProperty(Message.HDR_ROUTE_TO_IDS, new byte[]{1, 2});
+
+      final ICoreMessage sent = EmbedMessageUtil.embedAsCoreMessage(message, EmbedMessageUtil.EMBED_WIRE_VERSION_2);
+
+      assertEquals(Message.TEXT_TYPE, sent.getType(), "brokers which don't know the type of this message could not read it");
+      assertSame(sent, EmbedMessageUtil.extractEmbedded(sent, null));
+      assertArrayEquals(new byte[]{1, 2}, sent.getExtraBytesProperty(Message.HDR_ROUTE_TO_IDS));
+      assertEquals(MESSAGE_ID, dispatch(sent).getMessageId().toString());
    }
 
    @Test
@@ -277,6 +340,7 @@ public class OpenWireMessageTest {
       final OpenWireMessage message = receive(sent);
 
       assertTrue(message.getPropertyNames().isEmpty());
+      assertTrue(message.getEncodeSize() > 0, "empty messages have to be counted too");
       assertNull(message.removeProperty("missing"));
       assertNull(message.getReplyTo());
       assertNull(message.getGroupID());
@@ -299,6 +363,46 @@ public class OpenWireMessageTest {
       final ActiveMQTextMessage invalidCharacter = new ActiveMQTextMessage();
       invalidCharacter.setContent(new ByteSequence(new byte[]{0, 0, 0, 1, (byte) 0xff}));
       assertThrows(IOException.class, () -> OpenWireMessageConverter.inbound(invalidCharacter, wireFormat, null));
+   }
+
+   @Test
+   public void testVerifiedBodyIsNotChanged() throws Exception {
+      for (boolean compressed : new boolean[]{true, false}) {
+         final ActiveMQConnection connection = Mockito.mock(ActiveMQConnection.class);
+         Mockito.when(connection.isUseCompression()).thenReturn(compressed);
+
+         final ActiveMQBytesMessage bytes = new ActiveMQBytesMessage();
+         bytes.setConnection(connection);
+         bytes.writeBytes(new byte[1000]);
+         final ActiveMQMapMessage map = new ActiveMQMapMessage();
+         map.setConnection(connection);
+         map.setString("key", "value");
+         final ActiveMQStreamMessage stream = new ActiveMQStreamMessage();
+         stream.setConnection(connection);
+         stream.writeString("value");
+         final ActiveMQObjectMessage object = new ActiveMQObjectMessage();
+         object.setConnection(connection);
+         object.setObject("value");
+         final ActiveMQTextMessage text = new ActiveMQTextMessage();
+         text.setConnection(connection);
+         text.setText("h\u00e9llo");
+
+         for (ActiveMQMessage sent : List.of(bytes, map, stream, object, text)) {
+            sent.setMessageId(new MessageId(MESSAGE_ID));
+            sent.storeContent();
+            assertEquals(compressed, sent.isCompressed());
+            final ByteSequence expected = sent.getContent();
+
+            final OpenWireMessage message = receive(sent);
+            message.toCore();
+            final ActiveMQMessage received = (ActiveMQMessage) wireFormat.unmarshal(wireFormat.marshal(dispatch(message)));
+
+            assertEquals(compressed, received.isCompressed());
+            assertArrayEquals(Arrays.copyOfRange(expected.getData(), expected.getOffset(), expected.getOffset() + expected.getLength()),
+                              Arrays.copyOfRange(received.getContent().getData(), received.getContent().getOffset(), received.getContent().getOffset() + received.getContent().getLength()),
+                              sent.getClass().getSimpleName());
+         }
+      }
    }
 
    @Test

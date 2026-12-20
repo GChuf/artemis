@@ -79,6 +79,9 @@ public class EmbedMessageUtil {
             return (ICoreMessage) largeServerMessage.toMessage();
          } else {
             Persister persister = source.getWireCompatiblePersister(embedWireVersion);
+            if (persister == null) {
+               return source.toCore();
+            }
 
             CoreMessage message = new CoreMessage(source.getMessageID(), persister.getEncodeSize(source) + signature.length + CoreMessage.BODY_OFFSET).setType(Message.EMBEDDED_TYPE);
             message.setDurable(source.isDurable());

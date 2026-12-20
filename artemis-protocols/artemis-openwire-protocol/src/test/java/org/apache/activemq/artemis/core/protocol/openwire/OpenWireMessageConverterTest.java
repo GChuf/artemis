@@ -160,7 +160,7 @@ public class OpenWireMessageConverterTest {
       classicMessage.setProducerId(new ProducerId(PRODUCER_ID));
       classicMessage.setMessageId(new MessageId("1:1:1"));
       Message artemisMessage = OpenWireMessageConverter.inbound(classicMessage.getMessage(), openWireFormat, null);
-      assertFalse(artemisMessage.toCore().containsProperty(OpenWireConstants.AMQ_MSG_PRODUCER_ID));
+      assertEquals(PRODUCER_ID, artemisMessage.toCore().getStringProperty(OpenWireConstants.AMQ_MSG_PRODUCER_ID));
 
       MessageReference messageReference = new MessageReferenceImpl(artemisMessage, Mockito.mock(Queue.class));
       AMQConsumer amqConsumer = Mockito.mock(AMQConsumer.class);
@@ -245,7 +245,7 @@ public class OpenWireMessageConverterTest {
       ActiveMQMessage classicMessage = new ActiveMQMessage();
       classicMessage.setMessageId(new MessageId(MESSAGE_ID));
       Message artemisMessage = OpenWireMessageConverter.inbound(classicMessage.getMessage(), openWireFormat, null);
-      assertFalse(artemisMessage.toCore().containsProperty(OpenWireConstants.AMQ_MSG_MESSAGE_ID));
+      assertEquals(MESSAGE_ID, artemisMessage.toCore().getStringProperty(OpenWireConstants.AMQ_MSG_MESSAGE_ID));
 
       MessageReference messageReference = new MessageReferenceImpl(artemisMessage, Mockito.mock(Queue.class));
       AMQConsumer amqConsumer = Mockito.mock(AMQConsumer.class);
